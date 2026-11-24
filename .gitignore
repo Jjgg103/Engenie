@@ -1,0 +1,17 @@
+# Compilación del motor C++ (CMake / CLion)
+engine/build/
+engine/cmake-build-*/
+.idea/
+
+# Compilación del simulador C# (dotnet / Rider)
+sim/**/bin/
+sim/**/obj/
+*.user
+.vs/
+
+# Auxiliares de LaTeX
+*.aux
+*.log
+*.toc
+*.out
+*.synctex.gz

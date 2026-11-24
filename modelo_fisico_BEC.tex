@@ -1,0 +1,393 @@
+\documentclass[11pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage{amsmath,amssymb,amsfonts,mathtools,bm}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{cases}
+
+\newcommand{\kB}{k_{\mathrm B}}
+\newcommand{\ee}{\mathrm e}
+\newcommand{\dd}{\mathrm d}
+\newcommand{\Li}{\operatorname{Li}}
+\newcommand{\avg}[1]{\left\langle #1\right\rangle}
+\numberwithin{equation}{section}
+
+\title{Modelo físico para un motor de simulación de un gas ideal de Bose}
+\date{}
+
+\begin{document}
+\maketitle
+
+%=====================================================================
+\section{Espacio de estados de una partícula}
+%=====================================================================
+
+Índice de estado $j\equiv\mathbf n=(n_1,\dots,n_d)$, $d\in\{2,3\}$, energías $\varepsilon_j$, estado fundamental $j=0$,
+\begin{equation}
+\Delta_j \equiv \varepsilon_j-\varepsilon_0 \ge 0 .
+\end{equation}
+
+\subsection*{(a) Caja de lado $L$, condiciones periódicas}
+\begin{gather}
+\mathbf k=\frac{2\pi}{L}\mathbf n,\qquad \mathbf n\in\mathbb Z^d,\qquad
+\varepsilon_{\mathbf n}=\frac{\hbar^2k^2}{2m}=\epsilon_u\,|\mathbf n|^2,\qquad
+\epsilon_u\equiv\frac{2\pi^2\hbar^2}{mL^2},\\
+\varepsilon_0=0,\qquad \Delta_1=\epsilon_u\ (\text{degeneración }2d).
+\end{gather}
+
+\subsection*{(b) Caja de lado $L$, paredes duras}
+\begin{gather}
+\mathbf k=\frac{\pi}{L}\mathbf n,\qquad n_i\in\{1,2,\dots\},\qquad
+\varepsilon_{\mathbf n}=\frac{\epsilon_u}{4}\,|\mathbf n|^2,\qquad
+\varepsilon_0=\frac{d\,\epsilon_u}{4},\qquad \Delta_1=\frac{3\epsilon_u}{4}.
+\end{gather}
+
+\subsection*{(c) Trampa armónica (isótropa o anisótropa)}
+\begin{gather}
+V(\mathbf r)=\tfrac12 m\sum_{i=1}^d\omega_i^2x_i^2,\qquad
+\varepsilon_{\mathbf n}=\sum_{i=1}^d\hbar\omega_i n_i,\qquad n_i\in\{0,1,\dots\}
+\quad(\text{energía de punto cero restada}),\\
+\bar\omega\equiv\Big(\prod_{i}\omega_i\Big)^{1/d},\qquad
+\omega_i=\omega:\ \ \varepsilon_\ell=\ell\,\hbar\omega,\quad
+g_\ell^{(3D)}=\frac{(\ell+1)(\ell+2)}{2},\quad g_\ell^{(2D)}=\ell+1 .
+\end{gather}
+
+\subsection*{Unidades adimensionales del motor}
+\begin{equation}
+\tilde\varepsilon_j=\frac{\varepsilon_j}{\epsilon},\qquad
+\tau=\frac{\kB T}{\epsilon},\qquad
+\tilde\beta=\frac1\tau,\qquad
+\alpha=\beta(\varepsilon_0-\mu)>0,\qquad
+\epsilon=\begin{cases}\epsilon_u & \text{caja}\\ \hbar\bar\omega & \text{trampa}\end{cases}
+\end{equation}
+
+\subsection*{Truncamiento del espectro}
+\begin{gather}
+\mathcal S_\Lambda=\{\,j:\ \beta\Delta_j\le\Lambda\,\},\qquad
+\Lambda=-\ln\delta_{\mathrm{tol}}\ (\delta_{\mathrm{tol}}\sim10^{-12}\!-\!10^{-16}),\\
+\text{caja PBC: } |\mathbf n|\le n_{\max}=\Big\lceil\sqrt{\Lambda\,\tau}\,\Big\rceil,\qquad
+\text{trampa: } \ell\le\ell_{\max}=\lceil\Lambda\tau\rceil,\\
+\delta N_{\mathrm{cola}}\lesssim\int_{\Lambda/\beta}^{\infty}\frac{D(\varepsilon)\,\dd\varepsilon}{\ee^{\beta(\varepsilon-\mu)}-1}
+\lesssim \ee^{-\Lambda}\int_{0}^{\infty}D(\varepsilon+\Lambda/\beta)\,\ee^{-\beta\varepsilon}\,\dd\varepsilon .
+\end{gather}
+
+\subsection*{Función de partición de una partícula (factorizable)}
+\begin{gather}
+Z_1(\beta)=\sum_j\ee^{-\beta\varepsilon_j},\qquad
+\tilde Z_1(\beta)=\sum_j\ee^{-\beta\Delta_j}=\ee^{\beta\varepsilon_0}Z_1(\beta),\\
+\text{caja PBC: }\ Z_1(\beta)=\big[\vartheta(\beta\epsilon_u)\big]^d,\qquad
+\vartheta(x)=\sum_{n=-\infty}^{\infty}\ee^{-xn^2}
+\\
+\vartheta(x)=\sqrt{\frac{\pi}{x}}\sum_{m=-\infty}^{\infty}\ee^{-\pi^2m^2/x}
+\quad(\text{resumación de Poisson; usar si }x<\pi),\\
+\text{caja dura: }\ Z_1(\beta)=\Big[\sum_{n=1}^\infty\ee^{-\beta\epsilon_u n^2/4}\Big]^d
+=\Big[\tfrac12\big(\vartheta(\beta\epsilon_u/4)-1\big)\Big]^d,\\
+\text{trampa: }\ Z_1(\beta)=\prod_{i=1}^d\frac{1}{1-\ee^{-\beta\hbar\omega_i}} .
+\end{gather}
+
+Momentos espectrales (necesarios para energía y calor específico):
+\begin{equation}
+Y_1(\beta)=\sum_j\varepsilon_j\ee^{-\beta\varepsilon_j}=-\partial_\beta Z_1,\qquad
+X_1(\beta)=\sum_j\varepsilon_j^2\ee^{-\beta\varepsilon_j}=\partial_\beta^2 Z_1 .
+\end{equation}
+
+%=====================================================================
+\section{Hamiltoniano y representación de ocupación}
+%=====================================================================
+\begin{gather}
+\hat H=\sum_j\varepsilon_j\,\hat n_j,\qquad \hat N=\sum_j\hat n_j,\qquad
+\{n_j\}\in\mathbb N_0^{\,|\mathcal S|},\\
+E[\{n_j\}]=\sum_j\varepsilon_jn_j,\qquad N[\{n_j\}]=\sum_jn_j,\qquad
+\Omega_{\mathrm{conf}}(\{n_j\})=1\quad(\text{indistinguibilidad}).
+\end{gather}
+
+%=====================================================================
+\section{Ensamble gran canónico}
+%=====================================================================
+\begin{gather}
+\Xi(\beta,\mu)=\prod_j\frac{1}{1-\ee^{-\beta(\varepsilon_j-\mu)}},\qquad \mu<\varepsilon_0,\\
+P(n_j=n)=(1-x_j)\,x_j^{\,n},\qquad x_j=\ee^{-\beta(\varepsilon_j-\mu)}=\ee^{-(\alpha+\beta\Delta_j)},\\
+\avg{n_j}\equiv f_j=\frac{1}{\ee^{\beta(\varepsilon_j-\mu)}-1},\qquad
+\avg{\delta n_j^2}=f_j(1+f_j)\equiv w_j,\qquad
+\avg{n_j^q}_{\mathrm c}\ \text{(cumulantes)}=\Big(\tfrac{\partial}{\partial(\beta\mu)}\Big)^{q-1}f_j .
+\end{gather}
+
+\subsection*{Ligadura de número y resolución de $\mu$}
+\begin{gather}
+F(\alpha)\equiv\sum_{j\in\mathcal S}\frac{1}{\ee^{\alpha+\beta\Delta_j}-1}-N=0,\qquad
+F'(\alpha)=-\sum_j w_j<0,\\
+\alpha\in\Big[\ln\!\big(1+N^{-1}\big),\ \ln\!\big(1+\tilde Z_1(\beta)/N\big)\Big]
+\quad(\text{intervalo que siempre encierra la raíz}),\\
+\alpha_{k+1}=\alpha_k-\frac{F(\alpha_k)}{F'(\alpha_k)}\quad
+(\text{Newton salvaguardado por bisección en }\ln\alpha),\\
+\mu=\varepsilon_0-\kB T\,\alpha,\qquad z=\ee^{\beta\mu}.
+\end{gather}
+
+\subsection*{Separación condensado / excitados}
+\begin{gather}
+N_0=\frac{1}{\ee^{\alpha}-1},\qquad
+N_{\mathrm{ex}}=\sum_{j\neq0}\frac{1}{\ee^{\alpha+\beta\Delta_j}-1},\qquad N=N_0+N_{\mathrm{ex}},\\
+N_{\mathrm{ex}}^{\max}(T)=\sum_{j\neq0}\frac{1}{\ee^{\beta\Delta_j}-1}\quad(\alpha\to0^+),\\
+T_c(N)\ \text{(finito)}:\quad N_{\mathrm{ex}}^{\max}(T_c)=N .
+\end{gather}
+Para estados degenerados con el fundamental (no ocurre en (a)–(c)), $N_0\to g_0/(\ee^\alpha-1)$.
+
+\subsection*{Termodinámica gran canónica}
+\begin{gather}
+\Phi=-\kB T\ln\Xi=\kB T\sum_j\ln\!\big(1-\ee^{-\beta(\varepsilon_j-\mu)}\big),\\
+E=\sum_j\varepsilon_jf_j,\qquad
+S=\kB\sum_j\big[(1+f_j)\ln(1+f_j)-f_j\ln f_j\big],\qquad
+F_{\mathrm H}=\Phi+\mu N,\\
+P=-\Big(\frac{\partial\Phi}{\partial V}\Big)_{T,\mu}
+=\frac{1}{V}\sum_j\Big(-\frac{\partial\varepsilon_j}{\partial\ln V}\Big)f_j
+\ \xrightarrow{\ \text{caja}\ }\ \frac{2E}{d\,V},\\
+C_V=\kB\beta^2\left[\sum_j(\varepsilon_j-\mu)^2w_j-\frac{\big(\sum_j(\varepsilon_j-\mu)w_j\big)^2}{\sum_jw_j}\right]
+\quad(N\ \text{fijo}),\\
+\Big(\frac{\partial\mu}{\partial T}\Big)_N=-\frac{1}{T}\,\frac{\sum_j(\varepsilon_j-\mu)w_j}{\sum_jw_j},\qquad
+\kappa_T=\frac{V\beta}{N^2}\sum_jw_j .
+\end{gather}
+
+\subsection*{Catástrofe de fluctuaciones del condensado (gran canónico)}
+\begin{equation}
+\avg{\delta N_0^2}_{\mathrm{GC}}=N_0(N_0+1)\ \xrightarrow{T<T_c}\ \mathcal O(N^2)
+\quad(\text{no físico para un sistema aislado}).
+\end{equation}
+
+%=====================================================================
+\section{Ensamble canónico exacto (recursión)}
+%=====================================================================
+\subsection*{Función de partición de $N$ bosones}
+\begin{gather}
+Z_0=1,\qquad
+Z_N(\beta)=\frac1N\sum_{k=1}^{N}Z_1(k\beta)\,Z_{N-k}(\beta),\\
+\ln Z_N=-\ln N+\operatorname*{LSE}_{k=1,\dots,N}\big[\ln Z_1(k\beta)+\ln Z_{N-k}\big],\qquad
+\operatorname{LSE}(a_k)=a_*+\ln\sum_k\ee^{a_k-a_*}.
+\end{gather}
+(Todos los términos son positivos: la recursión es estable en log-espacio; coste $\mathcal O(N^2)$ más $N$ evaluaciones de $Z_1$.)
+
+\subsection*{Estadística de ocupación de cualquier estado $j$}
+\begin{gather}
+P(n_j\ge k)=\ee^{-k\beta\varepsilon_j}\,\frac{Z_{N-k}}{Z_N},\qquad k=0,\dots,N,\\
+P(n_j=k)=\frac{\ee^{-k\beta\varepsilon_j}Z_{N-k}-\ee^{-(k+1)\beta\varepsilon_j}Z_{N-k-1}}{Z_N},\qquad Z_{-1}\equiv0,\\
+\avg{n_j}_N=\sum_{k=1}^{N}\ee^{-k\beta\varepsilon_j}\frac{Z_{N-k}}{Z_N},\qquad
+\avg{n_j^2}_N=\sum_{k=1}^{N}(2k-1)\,\ee^{-k\beta\varepsilon_j}\frac{Z_{N-k}}{Z_N},\\
+\avg{\delta N_0^2}_N=\avg{n_0^2}_N-\avg{n_0}_N^2,\qquad
+\sum_j\avg{n_j}_N=N\ \ (\text{comprobación de consistencia}).
+\end{gather}
+
+\subsection*{Energía y calor específico canónicos}
+\begin{gather}
+U_N\equiv-\partial_\beta Z_N=\frac1N\sum_{k=1}^N\Big[k\,Y_1(k\beta)Z_{N-k}+Z_1(k\beta)U_{N-k}\Big],\qquad U_0=0,\\
+W_N\equiv\partial_\beta^2Z_N=\frac1N\sum_{k=1}^N\Big[k^2X_1(k\beta)Z_{N-k}+2k\,Y_1(k\beta)U_{N-k}+Z_1(k\beta)W_{N-k}\Big],\qquad W_0=0,\\
+\avg{E}_N=\frac{U_N}{Z_N},\qquad \avg{E^2}_N=\frac{W_N}{Z_N},\qquad
+C_N=\kB\beta^2\big(\avg{E^2}_N-\avg{E}_N^2\big),\\
+F_N=-\kB T\ln Z_N,\qquad S_N=\frac{\avg{E}_N-F_N}{T},\qquad
+\mu_N^{\mathrm{can}}=F_N-F_{N-1}=-\kB T\ln\frac{Z_N}{Z_{N-1}} .
+\end{gather}
+(Con $\varepsilon_j\ge0$: $Y_1,X_1,U_N,W_N>0$; también aplicable LSE.)
+
+\subsection*{Representación en ciclos de permutación}
+$P_N(\ell)$: probabilidad de que una partícula dada pertenezca a un ciclo de longitud $\ell$.
+\begin{gather}
+Z_N=\frac{1}{N!}\sum_{P\in S_N}\prod_{\text{ciclos }c\in P}Z_1(\ell_c\beta),\\
+P_N(\ell)=\frac{Z_1(\ell\beta)\,Z_{N-\ell}}{N\,Z_N}\quad
+\sum_{\ell=1}^NP_N(\ell)=1,\\
+\avg{\ell}_N=\sum_{\ell}\ell\,P_N(\ell),\\
+\text{parámetro de orden alternativo: } \Pi_{\mathrm{largo}}=\sum_{\ell>\ell^*}P_N(\ell).
+\end{gather}
+
+\subsection*{Muestreo canónico exacto (sin cadena de Markov)}
+\begin{gather}
+\text{(i)}\quad M\leftarrow N;\qquad
+\text{(ii)}\quad \ell\sim \Pr(\ell\,|\,M)=\frac{Z_1(\ell\beta)Z_{M-\ell}}{M\,Z_M},\ \ \ell=1,\dots,M;\\
+\text{(iii)}\quad j\sim\Pr(j\,|\,\ell)=\frac{\ee^{-\ell\beta\varepsilon_j}}{Z_1(\ell\beta)},\qquad n_j\leftarrow n_j+\ell;\\
+\text{(iv)}\quad M\leftarrow M-\ell;\ \text{repetir (ii)--(iv) hasta } M=0
+\ \Longrightarrow\ \{n_j\}\sim\frac{\ee^{-\beta E[\{n_j\}]}}{Z_N}.
+\end{gather}
+
+%=====================================================================
+\section{Monte Carlo de Metropolis en espacio de ocupación}
+%=====================================================================
+\subsection*{Canónico: transferencia de una partícula $i\to j$}
+\begin{gather}
+\pi(\{n\})\propto\ee^{-\beta E[\{n\}]},\qquad \textstyle\sum_jn_j=N,\\
+T(i\to j)=\frac{n_i}{N}\cdot q(j\,|\,i),\qquad q(j|i)=q(i|j)\ \ (\text{uniforme en }\mathcal S\text{ o vecinos en }\mathbb Z^d),\\
+A(i\to j)=\min\!\left[1,\ \frac{n_j+1}{n_i}\,\ee^{-\beta(\varepsilon_j-\varepsilon_i)}\right],\\
+\text{balance detallado: }\
+\pi(\{n\})\,T(i\to j)A(i\to j)=\pi(\{n'\})\,T(j\to i)A(j\to i),
+\quad n'_i=n_i-1,\ n'_j=n_j+1 .
+\end{gather}
+El factor $(n_j+1)/n_i$ es la estimulación bosónica que genera la condensación; sin él (partículas distinguibles) se recupera Maxwell--Boltzmann.
+
+\subsection*{Gran canónico: inserción / remoción}
+\begin{gather}
+\pi(\{n\})\propto\ee^{-\beta(E-\mu N)},\qquad j\ \text{uniforme en }\mathcal S,\ \text{movimiento elegido con prob. }1/2,\\
+A_{+}(n_j\to n_j+1)=\min\!\big[1,\ \ee^{-\beta(\varepsilon_j-\mu)}\big],\qquad
+A_{-}(n_j\to n_j-1)=\min\!\big[1,\ \ee^{+\beta(\varepsilon_j-\mu)}\big]\ \ (n_j>0).
+\end{gather}
+Alternativa exacta e independiente: $n_j=\big\lfloor \ln U/\ln x_j\big\rfloor$, $U\sim\mathcal U(0,1)$.
+
+\subsection*{Estimadores y errores}
+\begin{gather}
+\bar O=\frac1M\sum_{s=1}^{M}O_s,\qquad
+\sigma_{\bar O}^2=\frac{\operatorname{Var}(O)}{M}\,\big(1+2\tau_{\mathrm{int}}\big),\qquad
+\tau_{\mathrm{int}}=\sum_{t=1}^{t_{\max}}\rho_O(t),\\
+\rho_O(t)=\frac{\avg{O_sO_{s+t}}-\avg{O}^2}{\operatorname{Var}(O)},\qquad
+\text{bloques: }\ \sigma_{\bar O}^2\simeq\frac{1}{n_b(n_b-1)}\sum_{b=1}^{n_b}\big(\bar O_b-\bar O\big)^2 .
+\end{gather}
+
+%=====================================================================
+\section{Dinámica de relajación (motor temporal)}
+%=====================================================================
+\subsection*{Ecuación maestra cuántica con baño a temperatura $T$}
+\begin{gather}
+\frac{\dd f_i}{\dd t}=\sum_{j\neq i}\Big[W_{j\to i}\,f_j(1+f_i)-W_{i\to j}\,f_i(1+f_j)\Big],\\
+W_{i\to j}=\Gamma_{ij}\,\ee^{-\beta(\varepsilon_j-\varepsilon_i)/2},\qquad \Gamma_{ij}=\Gamma_{ji}\ge0,\\
+\frac{\dd N}{\dd t}=0,\qquad
+\text{punto fijo: }\ \frac{f_i}{1+f_i}\ee^{\beta\varepsilon_i}=\text{cte}\ \Rightarrow\ f_i=\frac{1}{\ee^{\beta(\varepsilon_i-\mu)}-1},\\
+\mathcal F[f]=\sum_j\Big\{\varepsilon_jf_j-\kB T\big[(1+f_j)\ln(1+f_j)-f_j\ln f_j\big]\Big\},\qquad
+\frac{\dd\mathcal F}{\dd t}\le0 .
+\end{gather}
+
+\subsection*{Versión estocástica (Gillespie) sobre enteros $n_j$}
+\begin{gather}
+r_{i\to j}=W_{i\to j}\,n_i\,(1+n_j),\qquad R=\sum_{i,j}r_{i\to j},\\
+\Delta t=-\frac{\ln U_1}{R},\qquad (i,j)\ \text{con prob. } r_{i\to j}/R,\qquad n_i\to n_i-1,\ n_j\to n_j+1 .
+\end{gather}
+Integración determinista: RK4 o Euler implícito con $\Delta t\,\max_i\sum_jW_{i\to j}(1+f_j)\ll1$; enfriamiento por rampa $T(t)$ para estudiar formación del condensado.
+
+%=====================================================================
+\section{Límite termodinámico (referencias de contraste)}
+%=====================================================================
+\subsection*{Funciones de Bose y escalas}
+\begin{gather}
+g_s(z)=\Li_s(z)=\sum_{k=1}^\infty\frac{z^k}{k^s},\qquad g_s(1)=\zeta(s)\ (s>1),\qquad
+\lambda_T=\sqrt{\frac{2\pi\hbar^2}{m\kB T}},\\
+\zeta(3/2)\simeq2.6124,\quad \zeta(5/2)\simeq1.3415,\quad \zeta(2)=\pi^2/6,\quad \zeta(3)\simeq1.2021 .
+\end{gather}
+
+\subsection*{Densidades de estados}
+\begin{gather}
+D_{3D}^{\mathrm{caja}}(\varepsilon)=\frac{V}{4\pi^2}\Big(\frac{2m}{\hbar^2}\Big)^{3/2}\varepsilon^{1/2},\qquad
+D_{2D}^{\mathrm{caja}}(\varepsilon)=\frac{mA}{2\pi\hbar^2},\\
+D_{3D}^{\mathrm{arm}}(\varepsilon)=\frac{\varepsilon^2}{2(\hbar\bar\omega)^3},\qquad
+D_{2D}^{\mathrm{arm}}(\varepsilon)=\frac{\varepsilon}{(\hbar\bar\omega)^2},\qquad
+D(\varepsilon)=C_\gamma\,\varepsilon^{\gamma-1}\ \ (\text{forma general}).
+\end{gather}
+
+\subsection*{Resultado general para $D(\varepsilon)=C_\gamma\varepsilon^{\gamma-1}$}
+\begin{gather}
+N_{\mathrm{ex}}=C_\gamma\,\Gamma(\gamma)\,(\kB T)^\gamma g_\gamma(z),\qquad
+E=C_\gamma\,\Gamma(\gamma+1)\,(\kB T)^{\gamma+1}g_{\gamma+1}(z),\\
+\gamma>1:\quad \kB T_c=\Big[\frac{N}{C_\gamma\Gamma(\gamma)\zeta(\gamma)}\Big]^{1/\gamma},\qquad
+\frac{N_0}{N}=1-\Big(\frac{T}{T_c}\Big)^{\gamma}\ \ (T\le T_c),\\
+\frac{E}{N\kB T_c}\Big|_{T\le T_c}=\gamma\frac{\zeta(\gamma+1)}{\zeta(\gamma)}\Big(\frac{T}{T_c}\Big)^{\gamma+1},\qquad
+\frac{C}{N\kB}\Big|_{T\le T_c}=\gamma(\gamma+1)\frac{\zeta(\gamma+1)}{\zeta(\gamma)}\Big(\frac{T}{T_c}\Big)^{\gamma},\\
+\frac{C}{N\kB}\Big|_{T\ge T_c}=\gamma(\gamma+1)\frac{g_{\gamma+1}(z)}{g_\gamma(z)}-\gamma^2\frac{g_\gamma(z)}{g_{\gamma-1}(z)},\qquad
+\Delta\!\Big(\frac{C}{N\kB}\Big)_{T_c}=\gamma^2\frac{\zeta(\gamma)}{\zeta(\gamma-1)}\ \ (\gamma>2).
+\end{gather}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{l|c|c|c}
+Sistema & $\gamma$ & $\kB T_c$ & $N_0/N\ (T\le T_c)$\\\hline
+Caja 3D & $3/2$ & $\dfrac{2\pi\hbar^2}{m}\Big(\dfrac{n}{\zeta(3/2)}\Big)^{2/3}$;\ \ $\tau_c=\dfrac1\pi\Big(\dfrac{N}{\zeta(3/2)}\Big)^{2/3}$ & $1-(T/T_c)^{3/2}$\\
+Caja 2D & $1$ & $0$ (no hay BEC: $\zeta(1)=\infty$) & $0$\\
+Armónica 3D & $3$ & $\hbar\bar\omega\big(N/\zeta(3)\big)^{1/3}$ & $1-(T/T_c)^3$\\
+Armónica 2D & $2$ & $\hbar\bar\omega\big(N/\zeta(2)\big)^{1/2}$ & $1-(T/T_c)^2$
+\end{tabular}
+\end{center}
+
+\subsection*{Caja 2D: ecuación de estado exacta (sin condensado)}
+\begin{equation}
+n\lambda_T^2=-\ln(1-z)\ \Rightarrow\ z=1-\ee^{-n\lambda_T^2},\qquad
+n\lambda_T^2=\frac{N}{\pi\tau}\ \ (\text{caja PBC, unidades de }\epsilon_u).
+\end{equation}
+
+\subsection*{Caja 3D por encima de $T_c$}
+\begin{equation}
+n\lambda_T^3=g_{3/2}(z),\qquad \frac{E}{N}=\frac32\kB T\,\frac{g_{5/2}(z)}{g_{3/2}(z)},\qquad
+P=\frac{\kB T}{\lambda_T^3}g_{5/2}(z).
+\end{equation}
+
+%=====================================================================
+\section{Correcciones de tamaño finito}
+%=====================================================================
+\begin{gather}
+\text{Trampa 3D (efecto de }g_\ell\text{ discreto):}\quad
+\frac{\delta T_c}{T_c^{(0)}}\simeq-\frac{\zeta(2)}{2\,\zeta(3)^{2/3}}\,\frac{\omega_{\mathrm a}}{\bar\omega}\,N^{-1/3},\qquad
+\omega_{\mathrm a}=\frac{1}{3}\sum_i\omega_i,\\
+\text{isótropa: }\ \frac{\delta T_c}{T_c^{(0)}}\simeq-0.7275\,N^{-1/3},\\
+\frac{N_0}{N}\simeq1-\Big(\frac{T}{T_c}\Big)^3-\frac{3\,\omega_{\mathrm a}\,\zeta(2)}{2\,\bar\omega\,\zeta(3)^{2/3}}\Big(\frac{T}{T_c}\Big)^2N^{-1/3},\\
+\text{Caja (general): }\ T_c(N)\ \text{de}\ \sum_{j\neq0}\frac{1}{\ee^{\Delta_j/\kB T_c}-1}=N;\qquad
+\text{escala: }\ \frac{T_c(N)-T_c^{(\infty)}}{T_c^{(\infty)}}\propto N^{-1/3}\ (3D).
+\end{gather}
+
+\subsection*{Estimadores numéricos de $T_c$ a $N$ finito}
+\begin{gather}
+T_c^{(1)}:\ \ \max_T\Big|\frac{\dd^2}{\dd T^2}\frac{\avg{N_0}}{N}\Big|,\qquad
+T_c^{(2)}:\ \ \max_T C_N(T),\qquad
+T_c^{(3)}:\ \ \max_T\avg{\delta N_0^2}_N,\\
+T_c^{(4)}:\ \ \frac{\avg{N_0}}{N}\Big|_{T_c}=c^*\ \ (\text{umbral fijo}),\qquad
+\text{extrapolación: }\ T_c(N)=T_c^{(\infty)}+aN^{-1/3}+bN^{-2/3}.
+\end{gather}
+
+%=====================================================================
+\section{Fluctuaciones del condensado en el ensamble canónico}
+%=====================================================================
+\begin{gather}
+T<T_c:\qquad
+\avg{\delta N_0^2}_N\simeq\sum_{j\neq0}\bar f_j(1+\bar f_j),\qquad
+\bar f_j=\frac{1}{\ee^{\beta\Delta_j}-1},\\
+\text{trampa 3D: }\ \avg{\delta N_0^2}_N\simeq\frac{\zeta(2)}{\zeta(3)}\,N\Big(\frac{T}{T_c}\Big)^3,\\
+\text{caja 3D PBC: }\ \avg{\delta N_0^2}_N\simeq\tau^2\sum_{\mathbf n\neq0}\frac{1}{|\mathbf n|^4}
+\simeq16.53\,\tau^2\ \propto N^{4/3}\Big(\frac{T}{T_c}\Big)^2 .
+\end{gather}
+
+%=====================================================================
+\section{Observables del motor}
+%=====================================================================
+\begin{gather}
+\eta_0=\frac{\avg{N_0}}{N},\qquad
+\eta_j=\frac{\avg{n_j}}{N},\qquad
+\mathcal N(\varepsilon)=\sum_j\avg{n_j}\,\delta_{\varepsilon_j,\varepsilon}\ \ (\text{histograma de ocupación por nivel}),\\
+n(\mathbf k)=\avg{n_{\mathbf k}}\ \ (\text{distribución de momentos}),\qquad
+\Delta N_0=\sqrt{\avg{\delta N_0^2}},\qquad
+\frac{\Delta N_0}{N}\ \ (\text{fluctuación relativa}),\\
+P(N_0)\ \ (\text{distribución completa}),\qquad
+\chi_{\mathrm{MB}}=\frac{\avg{n_j}_{\mathrm{BE}}}{\avg{n_j}_{\mathrm{MB}}}\ \ (\text{desviación respecto de lo clásico}),\\
+\text{gas clásico de referencia: }\ \avg{n_j}_{\mathrm{MB}}=N\frac{\ee^{-\beta\varepsilon_j}}{Z_1(\beta)} .
+\end{gather}
+
+%=====================================================================
+\section{Extensión: interacción débil (Hartree--Fock)}
+%=====================================================================
+\begin{gather}
+g=\frac{4\pi\hbar^2a_s}{m},\qquad
+\hat H_{\mathrm{int}}=\frac{g}{2V}\sum_{\mathbf k,\mathbf k',\mathbf q}
+\hat a^\dagger_{\mathbf k+\mathbf q}\hat a^\dagger_{\mathbf k'-\mathbf q}\hat a_{\mathbf k'}\hat a_{\mathbf k},\\
+\tilde\varepsilon_{\mathbf k\neq0}=\varepsilon_{\mathbf k}+2gn,\qquad
+\tilde\varepsilon_{0}=g\,(2n-n_0),\qquad n=\frac NV,\ n_0=\frac{N_0}{V},\\
+N=\frac{1}{\ee^{\beta(\tilde\varepsilon_0-\mu)}-1}+\sum_{\mathbf k\neq0}\frac{1}{\ee^{\beta(\tilde\varepsilon_{\mathbf k}-\mu)}-1}
+\quad(\text{autoconsistente en }N_0,\mu),\\
+\text{trampa (Gross--Pitaevskii / Thomas--Fermi, }T=0):\quad
+\mu=\frac{\hbar\bar\omega}{2}\Big(\frac{15Na_s}{a_{\mathrm{ho}}}\Big)^{2/5},\qquad a_{\mathrm{ho}}=\sqrt{\frac{\hbar}{m\bar\omega}},\\
+\frac{\delta T_c}{T_c^{(0)}}\Big|_{\mathrm{MF,\ trampa}}\simeq-1.33\,\frac{a_s}{a_{\mathrm{ho}}}N^{1/6} .
+\end{gather}
+
+%=====================================================================
+\section{Pruebas de validación del motor}
+%=====================================================================
+\begin{gather}
+\text{(V1)}\ \ \sum_j\avg{n_j}=N\ \ (\text{GC y canónico});\qquad
+\text{(V2)}\ \ T\to\infty:\ \avg{n_j}\to\avg{n_j}_{\mathrm{MB}},\ \ E\to\gamma N\kB T,\ C\to\gamma N\kB;\\
+\text{(V3)}\ \ T\to0:\ \avg{N_0}\to N,\ \ E\to N\varepsilon_0;\qquad
+\text{(V4)}\ \ N\to\infty:\ \eta_0(T)\to1-(T/T_c)^\gamma;\\
+\text{(V5)}\ \ N=1:\ Z_1\ \text{recuperado},\quad N=2:\ Z_2=\tfrac12\big[Z_1(\beta)^2+Z_1(2\beta)\big];\\
+\text{(V6)}\ \ \text{MC canónico} \leftrightarrow \text{recursión exacta (mismos }\avg{n_j},\ P(N_0));\\
+\text{(V7)}\ \ \text{GC}\leftrightarrow\text{canónico para }\avg{n_{j\neq0}}\ \text{cuando }N\gg1;\\
+\text{(V8)}\ \ C_N\ \text{(recursión)} \leftrightarrow -\kB\beta^2\,\partial_\beta\avg{E}_N\ \text{(diferencias finitas)}.
+\end{gather}
+
+\end{document}
