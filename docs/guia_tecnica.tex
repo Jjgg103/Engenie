@@ -1,0 +1,869 @@
+% Guía técnica de Engenie (simulador de condensación de Bose–Einstein)
+% Compilar con pdfLaTeX:
+%   pdflatex guia_tecnica.tex   (dos veces, para el índice y las referencias)
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{pmboxdraw}   % caracteres de árbol (├──) en los bloques Verbatim
+% Español a partir del archivo de idioma de babel (no requiere babel-spanish).
+\usepackage{babel}
+\babelprovide[import,main,hyphenrules=spanish nohyphenation]{spanish}
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{fancyvrb}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\usepackage{microtype}
+\usepackage[hyphens]{url}
+\usepackage[colorlinks,linkcolor=teal!70!black,urlcolor=teal!70!black]{hyperref}
+\usepackage{fancyhdr}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\tolerance=3000
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\headheight}{13pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Engenie --- Guía técnica}
+\fancyhead[R]{\small\nouppercase{\leftmark}}
+\fancyfoot[C]{\small\thepage}
+
+\definecolor{fondo}{HTML}{F6F8FA}
+\definecolor{clave}{HTML}{8250DF}
+\definecolor{comentario}{HTML}{6A737D}
+\definecolor{cadena}{HTML}{0A6E31}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{fondo},
+  keywordstyle=\color{clave}\bfseries,
+  commentstyle=\color{comentario}\itshape,
+  stringstyle=\color{cadena},
+  frame=single, rulecolor=\color{black!15},
+  breaklines=true, columns=fullflexible, keepspaces=true,
+  showstringspaces=false, xleftmargin=4pt, xrightmargin=4pt,
+  aboveskip=6pt, belowskip=6pt,
+  literate={-}{{\char45}}1 {á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1
+           {Á}{{\'A}}1 {É}{{\'E}}1 {Í}{{\'I}}1 {Ó}{{\'O}}1 {Ú}{{\'U}}1
+           {ñ}{{\~n}}1 {Ñ}{{\~N}}1 {«}{{\guillemotleft}}1 {»}{{\guillemotright}}1,
+}
+
+\newcommand{\partible}[1]{\begingroup\def\_{\textunderscore\allowbreak}#1\endgroup}
+\newcommand{\archivo}[1]{\texttt{\partible{#1}}}
+\newcommand{\clase}[1]{\texttt{\textcolor{teal!60!black}{\partible{#1}}}}
+\newcommand{\metodo}[1]{\texttt{\partible{#1}}}
+\newcommand{\lin}[2]{\archivo{#1}\texttt{:#2}}
+\newcommand{\flecha}{$\rightarrow$}
+\newcommand{\kB}{k_\mathrm{B}}
+\newcommand{\avg}[1]{\langle #1\rangle}
+\newcommand{\ee}{\mathrm{e}}
+% Los marcadores del PDF no admiten estos macros: se usa su texto
+\pdfstringdefDisableCommands{\def\clase#1{#1}\def\archivo#1{#1}\def\partible#1{#1}\def\_{\textunderscore}}
+
+\newtcolorbox{nota}[1][Nota]{colback=teal!4,colframe=teal!50!black,
+  fonttitle=\bfseries\small,title=#1,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt}
+\newtcolorbox{cuidado}[1][Cuidado]{colback=orange!5,colframe=orange!70!black,
+  fonttitle=\bfseries\small,title=#1,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt}
+
+\newenvironment{ficha}{\tabularx{\textwidth}{@{}>{\bfseries}p{2.6cm}X@{}}}{\endtabularx}
+
+\title{\textbf{Engenie}\\[6pt]
+  \Large Guía técnica del código\\[4pt]
+  \normalsize Arquitectura, motor C++, API C, simulador C\#, render en GPU,
+  modificaciones y cambios manuales}
+\author{Estado del código en el commit \texttt{64f5b4a} (24 de noviembre de 2026)}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\begin{nota}[Cómo usar esta guía]
+La guía está pensada para leerse con el código abierto al lado. Las referencias del tipo
+\lin{simulation.cpp}{217} indican archivo y línea en el commit \texttt{64f5b4a};
+si el código cambia, búscalas por el nombre de la función.
+
+\begin{itemize}
+  \item Las secciones~\ref{sec:general} a~\ref{sec:repositorio} dan la visión de conjunto.
+  \item La sección~\ref{sec:flujos} sigue paso a paso lo que ocurre en el código con cada acción del
+    usuario. Es el mejor punto de partida para explorar el programa.
+  \item Las secciones~\ref{sec:motor} a~\ref{sec:gpu} describen cada módulo del motor, la API C,
+    cada clase de C\# y el shader de la GPU.
+  \item El resto es referencia: dónde está cada fórmula, compilación, historial, recetas para
+    cambios frecuentes y problemas conocidos.
+\end{itemize}
+La física se explica en el \emph{Informe técnico} (sección «Fundamentos físicos») y las
+ecuaciones completas están en \archivo{modelo\_fisico\_BEC.tex}; aquí solo se indica dónde está
+cada fórmula en el código.
+\end{nota}
+
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Visión general}
+\label{sec:general}
+
+Engenie simula un gas de $N$ bosones en una caja o en una trampa armónica y muestra cómo se forma
+el condensado de Bose–Einstein. El usuario elige el sistema (geometría, dimensión, anisotropía,
+$N$), el modo de cálculo y la temperatura (fija o en rampa), y ve el gas en una capa 2D o 3D y en
+gráficas de tiempo real.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+Capa & Lenguaje / tecnología & Archivos \\
+\midrule
+Motor físico & C++17, CMake & \archivo{engine/src}, \archivo{engine/include/bec} \\
+API para otros lenguajes & C (\texttt{extern "C"}) & \archivo{engine/include/bec/bec\_api.h} \\
+Pruebas del motor & C++ (ejecutable propio, CTest) & \archivo{engine/tests/validation.cpp} \\
+Herramienta CSV & C++ & \archivo{engine/apps/bec\_cli.cpp} \\
+Interop & C\# P/Invoke & \archivo{sim/BecSim.App/Interop} \\
+Hilo de simulación & C\# & \archivo{sim/BecSim.App/Simulation} \\
+Capas 2D y 3D & C\#, Avalonia, OpenGL & \archivo{sim/BecSim.App/Layers}, \archivo{Controls} \\
+Interfaz & Avalonia 11.3 (XAML), MVVM Toolkit & \archivo{Views}, \archivo{ViewModels} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Los siete modos del motor (\texttt{BecParams.mode}):
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}clXl@{}}
+\toprule
+N.º & Modo & Qué hace un paso & Unidad de $t$ \\
+\midrule
+0 & Gran canónico & Nada si $T$ no cambia; si cambia, resuelve $\mu$ & pasos \\
+1 & Canónico exacto & Nada si $T$ no cambia; si cambia, recursión $O(N^2)$ & pasos \\
+2 & Muestreo canónico & Una configuración exacta nueva & pasos \\
+3 & Metropolis & $dt\cdot N$ movimientos (como mucho el presupuesto) & barridos \\
+4 & Ecuación maestra & Integra $dt$ con subpasos exponenciales & $1/\Gamma$ \\
+5 & Gillespie & Eventos hasta completar $dt$ (o el presupuesto) & $1/\Gamma$ \\
+6 & Hartree–Fock & Nada si $T$ no cambia; si cambia, autoconsistencia & pasos \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%======================================================================
+\section{Arquitectura}
+\label{sec:arquitectura}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[scale=0.86, transform shape,
+  caja/.style={draw, rounded corners=3pt, align=center, font=\small,
+               minimum width=3.3cm, minimum height=1.0cm, fill=white},
+  flecha/.style={-{Stealth[length=2.5mm]}, thick},
+  etq/.style={font=\scriptsize, align=center, fill=white, inner sep=1pt}]
+
+\node[caja, fill=blue!6] (vm) {\textbf{ViewModels}\\MainViewModel, VPlotViewModel};
+\node[caja, fill=blue!6, above=0.9cm of vm] (views) {\textbf{Vistas} (XAML)\\MainWindow, VPlotWindow};
+\node[caja, fill=blue!10, right=1.6cm of views] (layers) {\textbf{Capas}\\Layer2D, Layer3D};
+\node[caja, fill=purple!8, right=1.6cm of layers] (gl) {\textbf{GlVolumeView}\\shader GLSL};
+\node[caja, fill=blue!10, right=1.6cm of vm] (ctrl) {\textbf{SimulationController}\\hilo del motor, historial};
+\node[caja, fill=green!8, below=1.0cm of ctrl] (interop) {\textbf{BecEngine / BecNative}\\P/Invoke};
+\node[caja, fill=orange!10, below=1.0cm of interop] (api) {\textbf{libbecengine.so}\\API C (\texttt{bec\_api.h})};
+\node[caja, fill=orange!18, right=1.6cm of api] (sim) {\textbf{Simulation}\\modo activo, observables,\\imágenes y volúmenes};
+\node[caja, fill=orange!8, above=1.0cm of sim, xshift=1.0cm] (mods) {\textbf{Módulos físicos}\\spectrum, grand\_canonical,\\canonical, metropolis,\\master\_equation, gillespie,\\hartree\_fock, thermo\_limit};
+
+\draw[flecha] (views) -- node[etq, left]{enlaces} (vm);
+\draw[flecha] (vm) -- node[etq, above]{ajustes, $T/T_c$} (ctrl);
+\draw[flecha] (views) -- node[etq, above]{temporizador\\30\,Hz} (layers);
+\draw[flecha] (layers) -- node[etq, above]{\texttt{GpuFrame}} (gl);
+\draw[flecha] (layers.south) -- node[etq, right, pos=0.3]{TryRender\\TryRenderVolume} (ctrl.north);
+\draw[flecha] (ctrl) -- node[etq, right]{bloqueo\\\texttt{\_engineGate}} (interop);
+\draw[flecha] (interop) -- (api);
+\draw[flecha] (api) -- (sim);
+\draw[flecha] (sim) -- (mods);
+\end{tikzpicture}
+\caption{Componentes y comunicación. Todo lo físico está en el motor; C\# solo pasa parámetros,
+pide pasos, observables e imágenes, y las dibuja. La GPU recibe el volumen ya calculado por el
+motor como textura 3D.}
+\label{fig:arquitectura}
+\end{figure}
+
+Principios de diseño que conviene mantener:
+
+\begin{enumerate}
+  \item \textbf{Toda la física está en C++.} C\# no calcula ninguna magnitud física; incluso las
+    curvas de equilibrio de V-Plot y los estimadores de $T_c$ se piden al motor
+    (\texttt{bec\_sweep}, \texttt{bec\_estimate\_tc}). La única excepción es el trazado de rayos,
+    que es presentación.
+  \item \textbf{API C estable y sin excepciones.} Solo tipos POD (\texttt{BecParams},
+    \texttt{BecImageInfo}, \texttt{BecVolumeInfo}) y \texttt{double*}/\texttt{float*}. Las
+    excepciones de C++ se capturan en \archivo{bec\_api.cpp} y se leen con
+    \texttt{bec\_last\_error}. Las funciones que llenan buffers devuelven el tamaño necesario y no
+    escriben si no cabe: C\# llama una vez con \texttt{null} y otra con el buffer.
+  \item \textbf{Por niveles, no por estados.} Todos los espectros son $\Delta = u(s-s_0)$ con $s$
+    entero; la termodinámica trabaja con $(\Delta_l, g_l)$. Solo Metropolis y Gillespie guardan
+    estados individuales (en un \texttt{unordered\_map} de claves de 21 bits por eje).
+  \item \textbf{Un solo hilo toca el motor.} El motor no es seguro entre hilos.
+    \clase{SimulationController} lo serializa con \texttt{\_engineGate}; la interfaz usa
+    \texttt{Monitor.TryEnter} con 3\,ms de espera y, si el motor está ocupado, se salta ese
+    fotograma en lugar de bloquearse.
+  \item \textbf{Cambios estructurales reinician; la temperatura no.} Cambiar geometría, dimensión,
+    anisotropía, modo, $N$, $\delta_\mathrm{tol}$, semilla o (en Hartree–Fock) $a_s$ reinicia el
+    estado (\lin{simulation.cpp}{60}). La temperatura y $\Gamma$ se cambian en caliente.
+  \item \textbf{La GPU es opcional.} Si OpenGL falla, \clase{Layer3D} traza los rayos en CPU con
+    los mismos algoritmos; la interfaz lo indica («render: GPU/CPU»).
+\end{enumerate}
+
+%======================================================================
+\section{Estructura del repositorio}
+\label{sec:repositorio}
+
+\begin{Verbatim}[fontsize=\small]
+Engenie/
+├── modelo_fisico_BEC.tex        modelo físico (ecuaciones de referencia)
+├── README.md                    resumen y compilación
+├── docs/                        informe_tecnico.tex/.pdf, guia_tecnica.tex/.pdf
+├── engine/                      motor C++ (abrir esta carpeta en CLion)
+│   ├── CMakeLists.txt           bec_core (estática), becengine (compartida), pruebas, CLI
+│   ├── include/bec/             cabeceras públicas (bec_api.h y módulos)
+│   ├── src/                     implementación (11 archivos, ~2700 líneas)
+│   ├── tests/validation.cpp     121 comprobaciones (V1–V8, dinámica, Gillespie, HF)
+│   ├── apps/bec_cli.cpp         barrido de equilibrio en CSV
+│   └── build/                   salida de CMake (no versionar)
+└── sim/                         simulador C# (abrir BecSim.sln en Rider)
+    ├── BecSim.sln
+    └── BecSim.App/
+        ├── BecSim.App.csproj    compila el motor con CMake y copia la .so
+        ├── App.axaml(.cs), Program.cs
+        ├── Interop/             BecNative (P/Invoke), BecEngine (envoltorio)
+        ├── Simulation/          SimulationController, History, ObservableCatalog
+        ├── Layers/              Layer2D, Layer3D, ColorScale, IVisualizationLayer
+        ├── Controls/            HeatmapView, VolumeView, GlVolumeView, PlotView, AxisTicks
+        ├── ViewModels/          MainViewModel, VPlotViewModel
+        └── Views/               MainWindow, VPlotWindow
+\end{Verbatim}
+
+\begin{cuidado}[Qué no versionar]
+\archivo{engine/build/}, \archivo{sim/BecSim.App/bin/} y \archivo{obj/}, y los auxiliares de LaTeX
+(\archivo{.aux}, \archivo{.log}, \archivo{.toc}, \archivo{.out}). Las preferencias del usuario están
+fuera del repositorio, en \archivo{\textasciitilde/.config/BecSim/ui.json}.
+\end{cuidado}
+
+%======================================================================
+\section{Recorridos por el código}
+\label{sec:flujos}
+
+\subsection{Arranque}
+
+\begin{enumerate}
+  \item \lin{Program.cs}{8} crea la aplicación Avalonia; \archivo{App.axaml.cs} crea un
+    \clase{MainViewModel} y la \clase{MainWindow}.
+  \item El constructor de \clase{MainViewModel} (\lin{MainViewModel.cs}{27}) crea el
+    \clase{SimulationController} con \texttt{SimSettings.Default} (trampa 2D, ecuación maestra,
+    $N = 5000$), las dos capas, las lecturas de observables y carga el color guardado
+    (\metodo{LoadColor}).
+  \item El controlador arranca su hilo (\metodo{Loop}, \lin{SimulationController.cs}{151}). En la
+    primera vuelta, \metodo{ApplyPending} (\lin{SimulationController.cs}{218}) crea el
+    \clase{BecEngine}. La primera llamada a P/Invoke dispara el resolvedor de
+    \clase{BecNative} (\lin{BecNative.cs}{68}), que busca \archivo{libbecengine.so} junto al
+    ejecutable, en \texttt{BEC\_ENGINE\_PATH} y en \archivo{engine/build}.
+  \item En C++, \texttt{bec\_create} construye una \clase{Simulation}: \metodo{setParams} \flecha{}
+    \metodo{reset} (\lin{simulation.cpp}{91}) construye el \clase{Spectrum}, calcula $\tau_c(N)$ con
+    \metodo{criticalTauFinite}, resuelve el gran canónico e inicializa el modo.
+  \item Al abrirse la ventana se enlazan las capas a las vistas y arranca el temporizador de 30\,Hz
+    (\lin{MainWindow.axaml.cs}{37}).
+\end{enumerate}
+
+\subsection{Un paso de simulación}
+
+En cada vuelta de \metodo{Loop}: se aplican los ajustes pendientes, se calcula la temperatura
+$\tau = (T/T_c)\cdot\tau_c$ (siguiendo la rampa si está activa, con el tiempo de simulación del
+último paso), y, si la simulación está en marcha o la temperatura cambió, se llama dentro del
+bloqueo a \texttt{SetTemperature}, \texttt{Step(dt, presupuesto)} y \texttt{GetObservables}. El
+$dt$ es la velocidad del panel por el tiempo real transcurrido (como mucho 0.1\,s). El vector de
+observables se guarda en \clase{History} si la simulación está en marcha.
+
+En C++, \metodo{Simulation::step} (\lin{simulation.cpp}{217}):
+\begin{enumerate}
+  \item \metodo{updateEquilibrium} amplía el espectro hasta $\Lambda\tau$ y recalcula lo que dependa
+    de $T$ solo si $T$ cambió (gran canónico siempre; canónico en los modos 1--2; Hartree–Fock en el
+    modo 6).
+  \item Avanza el modo activo (tabla de la sección~\ref{sec:general}).
+  \item \metodo{refreshDisplay} copia las ocupaciones por nivel que usan las imágenes.
+  \item \metodo{updateObservables} (\lin{simulation.cpp}{286}) llena el vector de observables; en los
+    modos estocásticos actualiza también promedios móviles (ventana de $\approx200$ pasos) para $C_V$
+    y $\avg{\delta N_0^2}$, y el histograma de $N_0$.
+\end{enumerate}
+
+\subsection{Mover la temperatura o iniciar una rampa}
+
+El deslizador está enlazado a \texttt{TRatio}; \metodo{OnTRatioChanged} (\lin{MainViewModel.cs}{268})
+pone \texttt{Controller.Ratio}, que además cancela la rampa. \emph{Iniciar rampa}
+(\lin{MainViewModel.cs}{325}) llama a \metodo{StartRamp} del controlador
+(\lin{SimulationController.cs}{85}); el tiempo inicial de la rampa se fija en la siguiente vuelta del
+hilo con el tiempo de simulación actual. En cada tick de la interfaz, \metodo{Tick}
+(\lin{MainViewModel.cs}{365}) copia la razón del controlador al deslizador sin reenviarla
+(\texttt{\_suppress}).
+
+\subsection{Cambiar el sistema o el modo}
+
+Cada propiedad estructural del ViewModel llama a \metodo{ApplySettings} (\lin{MainViewModel.cs}{300}),
+que construye un \texttt{SimSettings} y lo deja en \texttt{\_pending}. En la siguiente vuelta,
+\metodo{ApplyPending} lo aplica dentro del bloqueo: limita $N$ a 30\,000 en los modos canónicos, llama
+a \texttt{SetParams} y, si hubo reinicio, lee el nuevo $\tau_c$, fija la temperatura con él y
+reinicia otra vez los modos que dependen del estado inicial (Metropolis, ecuación maestra, muestreo,
+Gillespie), para que partan de la temperatura correcta. Después borra el historial.
+
+\subsection{Un fotograma de la capa 2D}
+
+\metodo{OnTick} \flecha{} \metodo{Layer2D.Update} (\lin{Layer2D.cs}{31}) \flecha{}
+\metodo{TryRender}, que llama a \texttt{bec\_render} dos veces (tamaño, datos). En C++,
+\metodo{Simulation::render} (\lin{simulation.cpp}{436}) elige:
+\begin{itemize}
+  \item vista 0 (estados) o momentos en la caja: \metodo{renderLattice} (\lin{simulation.cpp}{467}),
+    un píxel por estado; con Metropolis o Gillespie lee las ocupaciones reales de cada estado;
+  \item vista 1 en la trampa: \metodo{renderTrapContinuous} (\lin{simulation.cpp}{529}), gaussiana del
+    condensado más perfil semiclásico de la nube, o el perfil LDA de Hartree–Fock;
+  \item vista 1 en la caja: \metodo{renderBoxSpatial} (\lin{simulation.cpp}{614}).
+\end{itemize}
+\clase{Layer2D} mapea los valores a la tabla de color activa (\clase{ColorScale}) en escala log o
+lineal y \clase{HeatmapView} dibuja la imagen, los ejes (en blanco) y la barra de color.
+
+\subsection{Un fotograma de la capa 3D}
+
+\begin{enumerate}
+  \item \metodo{OnTick} pone \texttt{layer3.UseGpu = vm.UseGpu \&\& GlVolume.IsReady}, actualiza
+    el tamaño objetivo y llama a \metodo{Layer3D.Update} (\lin{Layer3D.cs}{122}).
+  \item \metodo{TryRenderVolume} pide \texttt{bec\_render\_volume}: en sistemas 3D un volumen de
+    $R^3$ (\metodo{volumeTrap}, \metodo{volumeBox} o \metodo{volumeLattice}); en sistemas 2D, el
+    campo plano ($n_z = 1$) que se dibuja como relieve.
+  \item \clase{Layer3D} normaliza cada vóxel (log o lineal), fija la caja normalizada y la base de la
+    cámara. Con GPU, \metodo{PrepareGpu} (\lin{Layer3D.cs}{197}) llena un \clase{GpuVolumeFrame}
+    (textura RG16F) y, en modo columna, estima el máximo con 56$\times$56 rayos en CPU
+    (\metodo{EstimateColumnMax}). Sin GPU, traza los rayos con \texttt{Parallel.For}
+    (\metodo{RenderCloud}, \metodo{RenderProjection}, \metodo{RenderHeightfield}).
+  \item Con GPU, \metodo{RequestNextFrameRendering} hace que Avalonia llame a
+    \metodo{GlVolumeView.OnOpenGlRender} (\lin{GlVolumeView.cs}{223}), que sube la textura si cambió
+    su versión y dibuja un cuadrado a pantalla completa con el fragment shader.
+  \item Tres controles superpuestos forman la vista: \clase{VolumeView} de fondo (títulos, barra de
+    color, imagen de CPU), \clase{GlVolumeView} en el área de la imagen y otro \clase{VolumeView}
+    encima, transparente, que dibuja la caja y los ejes y recibe el ratón.
+\end{enumerate}
+
+\subsection{V-Plot}
+
+\metodo{OnOpenVPlot} (\lin{MainWindow.axaml.cs}{143}) abre una \clase{VPlotWindow} nueva con su
+\clase{VPlotViewModel}; se pueden abrir varias. Un temporizador de 15\,Hz llama a \metodo{Refresh}
+(\lin{VPlotViewModel.cs}{70}), que solo reconstruye las series si cambió la versión del historial.
+Para las series temporales extrae dos columnas de \clase{History} (eje X: tiempo o $T/T_c$); con
+\emph{Curva de equilibrio}, \metodo{EnsureEquilibrium} (\lin{VPlotViewModel.cs}{165}) lanza una
+vez por configuración un \texttt{bec\_sweep} de 120 temperaturas en una tarea de fondo. Las
+distribuciones ($P(N_0)$, ocupación por nivel frente a Maxwell–Boltzmann, ciclos) se piden con
+\texttt{bec\_get\_distribution} en cada refresco.
+
+\subsection{Color de la escala}
+
+El botón de la esquina superior derecha abre un \texttt{Flyout} con colores rápidos, un
+\texttt{ColorView} y \emph{Restablecer}. \metodo{OnScaleColorChanged} (\lin{MainViewModel.cs}{154})
+llama a \metodo{ColorScale.SetFromColor} (\lin{ColorScale.cs}{40}), que genera una escala negro
+\flecha{} tono \flecha{} blanco con el tono elegido, o a \metodo{ColorScale.Reset} si el color es el
+rojo por defecto. \texttt{ColorScale.Version} aumenta y todos los consumidores (capa 2D, barras de
+color, textura de la GPU) se actualizan en su siguiente fotograma. La elección se guarda en
+\archivo{\textasciitilde/.config/BecSim/ui.json} (\texttt{null} = rojo por defecto).
+
+\subsection{Estimadores de \texorpdfstring{$T_c$}{Tc}}
+
+\metodo{EstimateTc} (\lin{MainViewModel.cs}{338}) llama, en una tarea de fondo, a
+\texttt{bec\_estimate\_tc} con $N\le4000$, $c^* = 0.1$ y 121 temperaturas. En C++,
+\metodo{estimateTc} (\lin{thermo\_limit.cpp}{101}) hace un barrido canónico entre $0.3$ y
+$1.7\,\tau_c(N)$ y busca los cuatro estimadores con un vértice de parábola.
+
+%======================================================================
+\section{Motor C++}
+\label{sec:motor}
+
+\subsection{\archivo{types.hpp} y \archivo{special\_functions}}
+
+\begin{ficha}
+Contenido & Enumeraciones \texttt{Geometry} y \texttt{Mode}, \texttt{SystemConfig} (geometría,
+  $d$, razones enteras $p_i$) y constantes. Funciones especiales: $\zeta(s)$ por Euler–Maclaurin y
+  reflexión (\lin{special\_functions.cpp}{45}); $g_s(z)$ con serie directa para $z\le0.75$ y
+  expansión de Robinson en $\mu = -\ln z$ cerca de 1 (\lin{special\_functions.cpp}{55}); $\vartheta$ de
+  Jacobi y sus dos derivadas, con resumación de Poisson para $x<\pi$ (\lin{special\_functions.cpp}{105}). \\
+Estado & Completo; verificado contra valores conocidos con errores $<10^{-10}$. \\
+\end{ficha}
+
+\subsection{\clase{Spectrum} (\archivo{spectrum.cpp})}
+
+\begin{ficha}
+Papel & Espectro de una partícula por niveles (sección~1 del modelo). \\
+Métodos & \metodo{ensure(deltaMax)} (\lin{spectrum.cpp}{57}) construye $g(s)$ hasta
+  $\Delta_\mathrm{max}$, por convolución de los conteos 1D (cajas) o multiplicando por
+  $1/(1-x^{p_i})$ (trampa); crece un 30\,\% de más para amortizar reconstrucciones y conserva los
+  índices de los niveles ya existentes. \metodo{moments(b, Lambda)} (\lin{spectrum.cpp}{108}) da
+  $\tilde Z_1$, $\tilde Y_1$, $\tilde X_1$ por niveles; \metodo{momentsClosedForm}
+  (\lin{spectrum.cpp}{122}), las formas cerradas para las pruebas. \metodo{levelOfS},
+  \metodo{sOfState}, \metodo{levelsBelow}. \\
+Comunicación & Lo usan todos los módulos; \clase{Simulation} es su dueño. \\
+\end{ficha}
+
+\subsection{Gran canónico (\archivo{grand\_canonical.cpp})}
+
+\begin{ficha}
+Función & \metodo{solveGrandCanonical} (\lin{grand\_canonical.cpp}{36}) \flecha{} \texttt{GCState}. \\
+Algoritmo & Newton en $u = \ln\alpha$ con bisección de respaldo dentro de
+  $[\ln\ln(1+1/N),\ \ln\ln(1+\tilde Z_1/N)]$; tolerancia $10^{-12}N$. Termodinámica con
+  \texttt{expm1}/\texttt{log1p} para no perder precisión con $\alpha$ pequeño. \\
+\end{ficha}
+
+\subsection{\clase{CanonicalSolver} (\archivo{canonical.cpp})}
+
+\begin{ficha}
+Métodos & \metodo{compute} (\lin{canonical.cpp}{8}): $\ln\tilde Z_1(k\beta)$ y medias de $\Delta$,
+  $\Delta^2$ para $k = 1..N$ (se detiene cuando solo contribuye el fundamental); recursión en
+  log-espacio con $u = U/Z$ y $w = W/Z$ (\lin{canonical.cpp}{37}--\texttt{50}); $E$, $C$, $F$, $S$,
+  $\mu_\mathrm{can}$, $P(N_0)$, $\avg{n_l}_N$ por nivel y ciclos. \metodo{sample}
+  (\lin{canonical.cpp}{112}): muestreo exacto por ciclos. \\
+Coste & $O(N^2)$ exponenciales: 71\,ms con $N = 5000$. \\
+\end{ficha}
+
+\subsection{\clase{MetropolisSampler} (\archivo{metropolis.cpp})}
+
+\begin{ficha}
+Estado & \texttt{occ\_} (clave del estado \flecha{} $n$), \texttt{particles\_} (estado de cada
+  partícula, para elegir una al azar con probabilidad $n_i/N$), conteos por nivel y energía. \\
+Métodos & \metodo{initialize} (\lin{metropolis.cpp}{39}): configuración clásica eje por eje.
+  \metodo{run} (\lin{metropolis.cpp}{94}): movimiento a un vecino $\pm1$ en un eje; aceptación con
+  el factor bosónico en \lin{metropolis.cpp}{124}; se rechazan los destinos fuera del espectro
+  construido (truncamiento $\mathcal S_\Lambda$). \\
+\end{ficha}
+
+\subsection{\clase{MasterEquation} (\archivo{master\_equation.cpp})}
+
+\begin{ficha}
+Método & \metodo{advance(tau, dt, Gamma, maxSub)} (\lin{master\_equation.cpp}{28}): calcula
+  $\ee^{\pm\beta\Delta/2}$ para los niveles activos ($\beta\Delta\le400$), y en cada subpaso las
+  sumas $A$, $B$, el paso $h = 0.1/(\gamma(A+B))$, la actualización exponencial con $P_a$ y $Q_a$
+  (\lin{master\_equation.cpp}{60}) y la reproyección de $N$. Devuelve el tiempo avanzado. \\
+Observables & \metodo{energyShifted}, \metodo{entropy}, \metodo{freeEnergy} (funcional
+  $\mathcal F[f]$), \metodo{totalNumber}. \\
+\end{ficha}
+
+\subsection{\clase{GillespieSampler} (\archivo{gillespie.cpp})}
+
+\begin{ficha}
+Estructuras & \clase{FenwickTree} con búsqueda por prefijo (\lin{gillespie.cpp}{40});
+  \texttt{slots\_} (clave, $n$, $s$) reutilizados con una lista libre; dos árboles con los pesos
+  $n\,\ee^{+\beta\Delta/2}$ y $n\,\ee^{-\beta\Delta/2}$; tablas por eje para el vacío. \\
+Métodos & \metodo{initialize} (\lin{gillespie.cpp}{105}), \metodo{setTau}
+  (\lin{gillespie.cpp}{145}, reconstruye pesos y vacío), \metodo{advance}
+  (\lin{gillespie.cpp}{222}): $R = \gamma AB$ (\lin{gillespie.cpp}{229}), $\Delta t = -\ln U/R$, origen
+  y destino, eventos nulos; cada 65\,536 eventos reconstruye los árboles para evitar la deriva de
+  las sumas. \\
+Notas & El exponente de $\ee^{\beta\Delta/2}$ se limita a 300. Normalización
+  $\mathcal N = \tilde Z_1(\beta_c/2)$, la misma que la ecuación maestra. \\
+\end{ficha}
+
+\subsection{Hartree–Fock (\archivo{hartree\_fock.cpp})}
+
+\begin{ficha}
+Caja & \metodo{solveHartreeFockBox} (\lin{hartree\_fock.cpp}{83}): bisección en $\ln N_0$ de
+  $N_0 + N_\mathrm{ex}(N_0) - N$ con la brecha $g N_0/V$; $C_V$ por diferencias finitas. \\
+Trampa & \clase{LocalTable} (\lin{hartree\_fock.cpp}{190}): para unos 4000 valores del potencial
+  químico local $m$ resuelve $D(y) = 0$ (\lin{hartree\_fock.cpp}{231}) en \metodo{solve}
+  (\lin{hartree\_fock.cpp}{233}); en 3D el umbral $m_c$ cae en un nodo; al evaluar solo se interpola
+  $n_\mathrm{th}$. \metodo{trapSolve} (\lin{hartree\_fock.cpp}{281}) ajusta $\mu$ por bisección sobre
+  la tabla e integra $N_0$, $N_\mathrm{ex}$, $E$, $S$ en una malla radial de 900 puntos.
+  \metodo{solveHartreeFockTrap} (\lin{hartree\_fock.cpp}{337}) repite a $\tau\pm h$ para $C_V$. \\
+Auxiliares & \metodo{hfCoupling} (\lin{hartree\_fock.cpp}{10}), \metodo{thomasFermiMu},
+  \metodo{hfTrapTcShift}; tablas de $g_{3/2}$, $g_2$, $g_{5/2}$ en $t = \sqrt{-\ln z}$. \\
+\end{ficha}
+
+\subsection{Límite termodinámico (\archivo{thermo\_limit.cpp})}
+
+\begin{ficha}
+Funciones & \metodo{thermoLimitInfo} ($\gamma$, $C_\gamma\Gamma(\gamma)$, $\tau_c(\infty)$;
+  \lin{thermo\_limit.cpp}{11}), \metodo{thermoLimitReference} ($z$, $\eta_0$, $E/N$, $C/N$;
+  \lin{thermo\_limit.cpp}{28}), \metodo{trapFiniteSizeShift} y \metodo{trapFiniteSizeEta0},
+  \metodo{criticalTauFinite} (bisección en $\ln\tau$; \lin{thermo\_limit.cpp}{79}),
+  \metodo{estimateTc} y \metodo{extrapolateTc} (mínimos cuadrados en $N^{-1/3}$, $N^{-2/3}$). \\
+\end{ficha}
+
+\subsection{\clase{Simulation} (\archivo{simulation.cpp})}
+
+\begin{ficha}
+Papel & Orquesta todo lo anterior detrás de la API C: parámetros, modo activo, observables,
+  distribuciones, imágenes 2D y volúmenes 3D. \\
+Métodos & \metodo{setParams} (60), \metodo{reset} (91), \metodo{updateEquilibrium} (127),
+  \metodo{computeHartreeFock} (143), \metodo{step} (217), \metodo{refreshDisplay} (259),
+  \metodo{updateObservables} (286), \metodo{render} (436), \metodo{renderLattice} (467),
+  \metodo{renderTrapContinuous} (529), \metodo{renderBoxSpatial} (614), \metodo{renderVolume} (671),
+  \metodo{volumeLattice} (702), \metodo{volumeTrap} (756), \metodo{volumeBox} (838),
+  \metodo{distribution} (876), \metodo{equilibriumSweep} (925). \\
+Datos & \texttt{fDisplay\_}: ocupación por estado de cada nivel en el instante actual, sea del modo
+  que sea; es lo que leen todas las imágenes salvo las de Metropolis y Gillespie en la red de estados,
+  que usan \metodo{occupancyMap}. \\
+\end{ficha}
+
+%======================================================================
+\section{API C}
+\label{sec:api}
+
+\begin{longtable}{@{}>{\ttfamily\small}p{5.6cm}p{9.6cm}@{}}
+\toprule
+\normalfont Función & Descripción \\
+\midrule
+\endhead
+bec\_create(p) / bec\_destroy(h) & Crea o destruye una simulación. \\
+bec\_set\_params(h, p) & Devuelve 1 si reinició el estado. \\
+bec\_set\_temperature(h, tau) & Cambia $\tau$ sin reiniciar. \\
+bec\_reset(h) & Reinicia el estado del modo actual. \\
+bec\_step(h, dt, budget) & Avanza; \texttt{budget} limita subpasos (EM), movimientos (MC) o eventos (Gillespie). \\
+bec\_get\_observables(h, out, n) & Copia hasta $n$ observables (índices \texttt{BEC\_OBS\_*}). \\
+bec\_observable\_\{key,name,unit\}(i) & Metadatos de cada observable (UTF-8). \\
+bec\_critical\_tau(h) & $\tau_c(N)$ del sistema actual. \\
+bec\_render(h, view, slice, zoom, buf, cap, \&info) & Imagen 2D; vista 0 estados, 1 espacial, 2 momentos. \\
+bec\_render\_volume(h, view, zoom, maxRes, buf, cap, \&info) & Volumen 3D o campo 2D ($n_z = 1$). Índice $(i_z n_y + i_y)n_x + i_x$, $y$ hacia arriba. \\
+bec\_get\_distribution(h, which, x, y, cap) & 0: $P(N_0)$; 1: $g_l\avg{n_l}$; 2: $P_N(\ell)$; 3: ocupación MB. \\
+bec\_sweep(p, tau0, tau1, n, out) & Curva de equilibrio ($n\times$\texttt{BEC\_OBS\_COUNT} valores). \\
+bec\_estimate\_tc(p, cstar, npts, out) & $T_c^{(1..4)}$, $\tau_c(N)$ y $\tau_c(\infty)$. \\
+bec\_last\_error() & Mensaje de la última excepción capturada en el hilo. \\
+\bottomrule
+\end{longtable}
+
+\texttt{BecParams} (en este orden, con su espejo en \lin{BecNative.cs}{8}): \texttt{geometry},
+\texttt{dim}, \texttt{aniso\_x/y/z}, \texttt{mode} (\texttt{int32}); \texttt{N}, \texttt{tau},
+\texttt{gamma}, \texttt{tol} (\texttt{double}); \texttt{seed} (\texttt{uint64}); \texttt{bosonic},
+\texttt{reserved} (\texttt{int32}); \texttt{a\_s} (\texttt{double}).
+
+Los 33 observables (\lin{bec\_api.h}{64}) son: tiempo, $\tau$, $T/T_c$, $\mu$, $\alpha$, $z$, $N_0$,
+$N_\mathrm{ex}$, $\eta_0$, $E$, $E/N$, $S$, $S/N$, $F$, $P$, $C_V$, $C_V/N$, $\kappa_T$,
+$(\partial\mu/\partial T)_N$, $\avg{\delta N_0^2}$, $\Delta N_0$, $\Delta N_0/N$, $\avg\ell$,
+$\Pi_\mathrm{largo}$, las tres referencias del límite termodinámico, $\tau_c(N)$, $\tau_c(\infty)$,
+aceptación o eventos efectivos, $\sum\avg{n_j}-N$, $\chi_\mathrm{MB}$ del fundamental y niveles
+activos. Un observable que no tiene sentido en el modo vale NaN, y V-Plot lo omite.
+
+\begin{cuidado}[Al cambiar la API]
+Cualquier cambio en \texttt{BecParams}, \texttt{BecImageInfo}, \texttt{BecVolumeInfo} o en el
+orden de los observables hay que repetirlo en \archivo{BecNative.cs} (estructuras y enum
+\texttt{Obs}). Un desajuste no da error: da valores incorrectos.
+\end{cuidado}
+
+%======================================================================
+\section{Simulador C\#}
+\label{sec:csharp}
+
+\subsection{\clase{BecNative} y \clase{BecEngine} (Interop)}
+
+\begin{ficha}
+Papel & Declaraciones P/Invoke (\texttt{DllImport("becengine")}) y resolvedor de la biblioteca;
+  \clase{BecEngine} es un envoltorio \texttt{IDisposable} con métodos tipados
+  (\metodo{Render}, \metodo{RenderVolume}, \metodo{GetDistribution}, \metodo{Sweep},
+  \metodo{EstimateTc}). \\
+Notas & No es seguro entre hilos; solo lo usa el controlador. \\
+\end{ficha}
+
+\subsection{\clase{SimulationController}}
+
+\begin{ficha}
+Papel & Hilo del motor, temperatura y rampa, aplicación de ajustes, historial. \\
+Estado & \texttt{\_engineGate} (acceso al motor), \texttt{\_stateGate} (ajustes, rampa,
+  velocidad), \texttt{Latest}, \texttt{TauC}, \texttt{Busy}, \texttt{Status}, \texttt{LastError}. \\
+Métodos & \metodo{Loop} (151), \metodo{ApplyPending} (218), \metodo{TryRender} (106),
+  \metodo{TryRenderVolume} (122), \metodo{TryGetDistribution}, \metodo{StartRamp},
+  \metodo{RequestReset}, \metodo{Apply}. \\
+Presupuestos & Metropolis y Gillespie: 3\,000\,000 movimientos o eventos por paso; ecuación
+  maestra: 20\,000 subpasos. \\
+\end{ficha}
+
+\subsection{\clase{History} y \clase{ObservableCatalog}}
+
+\clase{History} guarda vectores de observables (hasta 60\,000; al llenarse se queda con uno de cada
+dos) y expone \metodo{Columns(xi, yi, desde)} sin valores no finitos, y un número de versión.
+\clase{ObservableCatalog} ordena los observables para V-Plot (temperatura primero), toma nombres y
+unidades del motor, asocia las referencias del límite termodinámico y añade las tres distribuciones.
+
+\subsection{Capas: \clase{ColorScale}, \clase{Layer2D}, \clase{Layer3D}}
+
+\begin{ficha}
+\clase{ColorScale} & Tabla de 256 colores BGRA. \metodo{Reset}: escala de rojos original;
+  \metodo{SetFromColor}: escala del tono elegido (negro, oscuro, tono, claro, blanco). \texttt{Version}
+  y evento \texttt{Changed}. \\
+\clase{Layer2D} & Imagen del motor \flecha{} \texttt{WriteableBitmap} con la escala. \\
+\clase{Layer3D} & Cámara orbital ortográfica (\clase{Camera3D}: \texttt{Yaw}, \texttt{Pitch},
+  \texttt{Zoom}; $z$ físico vertical), caja normalizada con las proporciones físicas, normalización
+  por vóxel, preparación para la GPU y trazado de rayos en CPU (nube: emisión $\propto v^2$, absorción
+  $\propto v^6$; columna; MIP; relieve con bisección y normal por diferencias centrales). En el
+  relieve la inclinación mínima es 0.12\,rad. \metodo{Project} da la posición en pantalla de un punto
+  de la caja para dibujar la superposición. \\
+\end{ficha}
+
+\subsection{Controles}
+
+\begin{ficha}
+\clase{HeatmapView} & Imagen 2D con relación de aspecto física, ejes y marcas en blanco y barra de
+  color. Interpolación nítida en la red de estados y suave en las densidades. \\
+\clase{VolumeView} & Tres papeles según \texttt{ShowChrome}, \texttt{ShowImage} y
+  \texttt{ShowOverlay}: fondo y barra de color; imagen de CPU; caja, ejes en blanco y ratón
+  (arrastrar, rueda, doble clic). Márgenes fijos: 20, 54, 104 y 34 píxeles. \\
+\clase{GlVolumeView} & \texttt{OpenGlControlBase}: carga de funciones GL, compilación del shader,
+  texturas y dibujo (sección~\ref{sec:gpu}). Evento \texttt{GlInitialized(ok, info)}. \\
+\clase{PlotView} & Gráfica de V-Plot: autoescala, marcas 1--2--5, rejilla, leyenda, log en Y, barras
+  y cursor que lee el punto más cercano. Diezma a 6000 puntos por serie. \\
+\end{ficha}
+
+\subsection{ViewModels y vistas}
+
+\clase{MainViewModel} contiene todas las propiedades enlazadas a los controles
+(\texttt{[ObservableProperty]} del MVVM Toolkit), los comandos (\texttt{[RelayCommand]}), las lecturas
+de observables, las opciones de la capa 3D (\texttt{Render3DIndex}, \texttt{VolumeResIndex},
+\texttt{HeightScale}, \texttt{CloudOpacity}, \texttt{AutoRotate}, \texttt{UseGpu}) y las del color
+(\texttt{PresetColors}, \texttt{ScaleColor}, \texttt{ScaleBrush}). \clase{MainWindow} tiene la barra
+superior (\emph{V-Plot} a la izquierda, \emph{Color} a la derecha), el panel izquierdo con
+desplazamiento y, a la derecha, la \clase{HeatmapView} o el grupo de tres controles de la capa 3D,
+según la capa elegida. Su code-behind contiene el temporizador y los títulos de cada vista.
+
+%======================================================================
+\section{Render en GPU}
+\label{sec:gpu}
+
+\begin{itemize}
+  \item \textbf{Carga de funciones}: \texttt{GlInterface} de Avalonia no expone \texttt{glTexImage3D}
+    ni \texttt{glUniform1i/2f/3f}, así que \metodo{OnOpenGlInit} (\lin{GlVolumeView.cs}{77}) carga
+    todas las funciones con \texttt{GetProcAddress} en punteros \texttt{delegate* unmanaged}.
+  \item \textbf{Versión de GLSL}: \texttt{\#version 330 core} en OpenGL de escritorio y
+    \texttt{\#version 300 es} en GLES (según \texttt{ContextInfo.Version.Type}).
+  \item \textbf{Texturas}: el volumen como \texttt{GL\_TEXTURE\_3D} \texttt{RG16F} (R = densidad
+    lineal normalizada, G = valor de la escala), con filtro \texttt{NEAREST} en la red de estados y
+    \texttt{LINEAR} en las densidades; la escala de color como textura 256$\times$1 \texttt{RGBA8}.
+    Solo se suben cuando cambian (\texttt{GpuFrame.Version}, \texttt{ColorScale.Version}).
+  \item \textbf{Shader} (\lin{GlVolumeView.cs}{310}): reconstruye el rayo de cada píxel con la misma
+    cámara que \clase{Layer3D} y recorre la caja con el método de las placas. Los cuatro modos son
+    los mismos algoritmos que en CPU, con las mismas constantes.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Uniforme & Significado \\
+\midrule
+\texttt{uMode} & 0 nube, 1 columna, 2 MIP, 3 relieve \\
+\texttt{uBox} & semiejes de la caja normalizada \\
+\texttt{uF}, \texttt{uR}, \texttt{uU} & base de la cámara \\
+\texttt{uScreenHalf}, \texttt{uViewport} & semiancho visible y tamaño en píxeles \\
+\texttt{uDims} & tamaño de la textura (pasos del rayo) \\
+\texttt{uLog}, \texttt{uDecades} & escala log y décadas \\
+\texttt{uColMax}, \texttt{uPhys} & normalización de la columna y longitud física por unidad \\
+\texttt{uOpacity} & factor de la nube \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{cuidado}[Mantener CPU y GPU iguales]
+Las constantes de la nube (14 y 60), el paso del rayo, la base de la cámara y el color del suelo
+están duplicados en \archivo{Layer3D.cs} y en el shader. Un cambio en uno hay que repetirlo en el
+otro, o la imagen cambiará al activar o desactivar la GPU.
+\end{cuidado}
+
+%======================================================================
+\section{Dónde está cada fórmula física}
+\label{sec:formulas}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}Xl@{}}
+\toprule
+Fórmula (sección del modelo) & Archivo:línea \\
+\midrule
+Espectros y degeneraciones (§1) & \lin{spectrum.cpp}{57} \\
+$Z_1$, $Y_1$, $X_1$ en forma cerrada; $\vartheta$ y Poisson (§1) & \lin{spectrum.cpp}{122}, \lin{special\_functions.cpp}{105} \\
+Newton salvaguardado para $\alpha$ (§3) & \lin{grand\_canonical.cpp}{59} \\
+$C_V$ a $N$ fijo, $\kappa_T$, $(\partial\mu/\partial T)_N$ (§3) & \lin{grand\_canonical.cpp}{99} \\
+Recursión de $Z_N$, $U_N$, $W_N$ (§4) & \lin{canonical.cpp}{37} \\
+$P(N_0)$, $\avg{n_j}_N$, ciclos $P_N(\ell)$ (§4) & \lin{canonical.cpp}{8} \\
+Muestreo canónico exacto (§4) & \lin{canonical.cpp}{112} \\
+Aceptación de Metropolis con estimulación bosónica (§5) & \lin{metropolis.cpp}{124} \\
+Ecuación maestra factorizada, $P_a$, $Q_a$ (§6) & \lin{master\_equation.cpp}{60} \\
+Gillespie: $R = \gamma AB$, $\Delta t = -\ln U/R$ (§6) & \lin{gillespie.cpp}{229} \\
+$g_s(z)$, $\zeta(s)$ (§7) & \lin{special\_functions.cpp}{45}, \lin{special\_functions.cpp}{55} \\
+$T_c$, $\eta_0$, $E/N$, $C/N$ del límite termodinámico (§7) & \lin{thermo\_limit.cpp}{11}, \lin{thermo\_limit.cpp}{28} \\
+Corrección finita de la trampa 3D; $T_c(N)$ exacto (§8) & \lin{thermo\_limit.cpp}{79} \\
+Estimadores $T_c^{(1..4)}$ y extrapolación (§8) & \lin{thermo\_limit.cpp}{101} \\
+Observables (§9) & \lin{simulation.cpp}{286} \\
+Hartree–Fock en la caja (§10) & \lin{hartree\_fock.cpp}{83} \\
+Hartree–Fock–Popov LDA, Thomas–Fermi (§10) & \lin{hartree\_fock.cpp}{231} \\
+Perfil semiclásico de la nube térmica (imágenes) & \lin{simulation.cpp}{529} \\
+Pruebas V1–V8 (§11) & \archivo{engine/tests/validation.cpp} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%======================================================================
+\section{Compilación y ejecución}
+\label{sec:compilacion}
+
+\subsection{Motor (CLion o terminal)}
+
+\begin{lstlisting}[language=bash]
+cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+cmake --build engine/build -j
+./engine/build/bec_validation          # 121 comprobaciones, ~1.3 s
+./engine/build/bec_cli 2 3 5000 1 0.1 2.0 40 > barrido.csv
+\end{lstlisting}
+
+Opciones de CMake: \texttt{BEC\_BUILD\_TESTS} y \texttt{BEC\_BUILD\_CLI} (activadas por defecto). El
+motor se compila dos veces: \texttt{bec\_core} (estática, para las pruebas y la CLI, con
+\texttt{BEC\_STATIC\_BUILD}) y \texttt{becengine} (compartida, con visibilidad oculta salvo la API).
+
+\subsection{Simulador (Rider o terminal)}
+
+\begin{lstlisting}[language=bash]
+dotnet run --project sim/BecSim.App
+dotnet build sim/BecSim.sln -p:SkipNativeBuild=true   # sin recompilar el motor
+dotnet build sim/BecSim.sln -p:CMakeExe=/ruta/a/cmake  # si cmake no está en el PATH
+\end{lstlisting}
+
+El objetivo \texttt{BuildNativeEngine} del \archivo{.csproj} configura y compila el motor antes de
+compilar C\#; \texttt{CopyNativeEngine} copia la biblioteca a la carpeta de salida. Ambos continúan
+con un aviso si fallan, para poder compilar la interfaz sin CMake.
+
+\subsection{Variables y archivos}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Nombre & Uso \\
+\midrule
+\texttt{BEC\_ENGINE\_PATH} & Carpeta donde buscar primero \archivo{libbecengine.so}. \\
+\archivo{\textasciitilde/.config/BecSim/ui.json} & Color de la escala (\texttt{null} = rojo por defecto). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%======================================================================
+\section{Modificaciones realizadas}
+\label{sec:historial}
+
+Todo el desarrollo se hizo en cuatro sesiones de trabajo el 24 de noviembre de 2026, antes de usar
+control de versiones, y se guardó después en estos commits:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}ll@{}}
+\toprule
+Commit & Contenido \\
+\midrule
+\texttt{d66396d} & Modelo físico y \archivo{.gitignore} \\
+\texttt{d487f26} & Motor C++ completo con sus pruebas \\
+\texttt{64f5b4a} & Simulador C\# \\
+(siguiente) & README, informe técnico y esta guía \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Las modificaciones, por sesión:
+
+\begin{enumerate}
+  \item \textbf{Motor y capa 2D.} Motor completo de las secciones 1--9 y 11; API C; pruebas V1--V8;
+    simulador con panel de controles, capa 2D en rojos, V-Plot (temperatura por defecto, cualquier
+    parámetro, eje X tiempo o $T/T_c$, referencias, curva de equilibrio, distribuciones, CSV).
+    Correcciones durante la sesión: anchura de los campos de la rampa, texto de la velocidad, curva
+    de equilibrio con la referencia gran canónica para la ecuación maestra, rango de la red de la
+    trampa.
+  \item \textbf{Capa 3D y color.} \texttt{bec\_render\_volume} (volumen de densidad, momentos y red
+    de estados; relieve para 2D); \clase{Layer3D} y \clase{VolumeView} con cámara; \clase{ColorScale}
+    dinámica con selector en la esquina superior derecha, \emph{Restablecer} y persistencia.
+    Correcciones: límite de \texttt{Math.Clamp} con dimensiones de tamaño 1, extensión por eje en
+    trampas anisótropas, transferencia de la nube luminosa.
+  \item \textbf{Gillespie, Hartree–Fock, ejes y GPU.} \clase{GillespieSampler} y \clase{FenwickTree};
+    \archivo{hartree\_fock.cpp}; modos 5 y 6 y parámetro $a_s$ en toda la cadena; ejes en blanco;
+    \clase{GlVolumeView} y separación de \clase{VolumeView} en fondo y superposición. Correcciones:
+    expectativa de la prueba de Hartree–Fock en la caja; relieve visto desde abajo.
+  \item \textbf{Optimización de Hartree–Fock en la trampa} con \clase{LocalTable}: de 266 a 18\,ms por
+    temperatura en 2D.
+\end{enumerate}
+
+%======================================================================
+\section{Recetas para cambios manuales}
+\label{sec:recetas}
+
+\subsection{Añadir un observable}
+\begin{enumerate}
+  \item Añadir el índice al \texttt{enum} de \archivo{bec\_api.h} \emph{antes} de
+    \texttt{BEC\_OBS\_COUNT}, y su entrada en \texttt{kObs} de \archivo{simulation.cpp} (mismo
+    orden).
+  \item Calcularlo en \metodo{updateObservables} en los modos donde tenga sentido (NaN en los demás).
+  \item Añadirlo al enum \texttt{Obs} de \archivo{BecNative.cs} y al orden de
+    \archivo{ObservableCatalog.cs}; aparecerá en V-Plot.
+\end{enumerate}
+
+\subsection{Añadir un modo de cálculo}
+\begin{enumerate}
+  \item Valor nuevo en \texttt{Mode} (\archivo{types.hpp}) y en el comentario de \texttt{BecParams}.
+  \item En \clase{Simulation}: ampliar el \texttt{clamp} de \metodo{setParams}, inicializar en
+    \metodo{reset}, avanzar en \metodo{step}, rellenar \texttt{fDisplay\_} en
+    \metodo{refreshDisplay}, observables en \metodo{updateObservables} y, si guarda estados
+    individuales, devolverlos en \metodo{occupancyMap}.
+  \item Añadir pruebas en \archivo{validation.cpp}.
+  \item En C\#: \texttt{EngineMode}, \texttt{ModeOptions}, \metodo{UpdateModeHelp}, la unidad de
+    tiempo (\texttt{TimeUnit} en los dos ViewModels), el presupuesto en \metodo{Loop}, el reinicio en
+    \metodo{ApplyPending} y la regla de la curva de equilibrio (en \metodo{equilibriumSweep} y en
+    \clase{VPlotViewModel}).
+\end{enumerate}
+
+\subsection{Añadir una geometría}
+Si el espectro se puede escribir como $\Delta = u(s - s_0)$ con $s$ entero, basta con añadir el caso
+en el constructor de \clase{Spectrum} (unidad y $s_0$), en \metodo{ensure} (conteos por eje), en
+\metodo{sOfState}, \metodo{minQuantum}, \metodo{groundQuantum} y \metodo{momentsClosedForm}; después
+la densidad de estados en \metodo{thermoLimitInfo} y el render espacial.
+
+\subsection{Añadir un modo de render 3D}
+Valor en \texttt{Render3DMode}, entrada en \texttt{Render3DOptions}, método de CPU en
+\clase{Layer3D}, rama nueva en el shader (\texttt{uMode}) y, si necesita normalización global (como
+la columna), calcularla en \metodo{PrepareGpu}.
+
+\subsection{Cambiar los colores rápidos o la escala por defecto}
+Los colores rápidos están en \texttt{PresetColors} de \clase{MainViewModel}. La escala por defecto
+son los puntos \texttt{DefaultStops} y el color \texttt{DefaultColor} de \clase{ColorScale}; el
+primer color rápido debe coincidir con \texttt{DefaultColor} para que restablezca la escala exacta.
+
+\subsection{Cambiar el rango de un deslizador}
+Los rangos están en \archivo{MainWindow.axaml} (\texttt{Minimum}/\texttt{Maximum}); los límites
+físicos del motor, en el \texttt{clamp} de \metodo{Simulation::setParams}.
+
+%======================================================================
+\section{Problemas conocidos}
+\label{sec:problemas}
+
+\begin{itemize}
+  \item Hartree–Fock en 2D toma la rama condensada por convención (el criterio de Popov no la
+    permitiría); ver el informe técnico.
+  \item Las constantes del trazado de rayos están duplicadas en CPU y GPU.
+  \item No hay pruebas automáticas de la interfaz ni de la API desde C\#.
+  \item Solo se ha probado en Linux (X11). En Wayland, Avalonia usa X11 a través de XWayland.
+  \item \clase{History} guarda todo en memoria; con sesiones muy largas el diezmado pierde resolución
+    de las partes antiguas.
+  \item Con los modos canónicos y $N$ grande, cada cambio de temperatura bloquea el motor cientos de
+    milisegundos; la interfaz no se congela (se saltan fotogramas), pero la rampa avanza a saltos.
+\end{itemize}
+
+\end{document}

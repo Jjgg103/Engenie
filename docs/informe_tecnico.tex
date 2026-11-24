@@ -1,0 +1,655 @@
+% Informe técnico de Engenie (simulador de condensación de Bose–Einstein)
+% Compilar con pdfLaTeX:
+%   pdflatex informe_tecnico.tex   (dos veces, para el índice y las referencias)
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+% Español a partir del archivo de idioma de babel (no requiere babel-spanish).
+% Usa los patrones de guionado del español si están instalados (texlive-lang-spanish);
+% si no, no parte palabras, en lugar de partirlas con las reglas del inglés.
+\usepackage{babel}
+\babelprovide[import,main,hyphenrules=spanish nohyphenation]{spanish}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{microtype}
+\usepackage[hyphens]{url}
+\usepackage{cite}   % citas numéricas ordenadas y comprimidas
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+% Nombres de archivo en monoespaciado que pueden partirse en / _ . -
+\newcommand{\archivo}[1]{\texttt{\hyphenchar\font=`\-\relax #1}}
+\newcommand{\kB}{k_\mathrm{B}}
+\newcommand{\avg}[1]{\langle #1\rangle}
+\newcommand{\ee}{\mathrm{e}}
+
+\title{\textbf{Engenie}\\[4pt]
+  \large Informe técnico: simulador de condensación de Bose–Einstein.\\
+  Fundamentos físicos, desarrollo, verificación y rendimiento}
+\author{Proyecto Engenie}
+\date{24 de noviembre de 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent Engenie es un simulador de la condensación de Bose–Einstein de un gas de bosones
+formado por un motor de cálculo en C++ y una interfaz gráfica en C\# (Avalonia). El motor
+implementa el modelo físico del documento \archivo{modelo\_fisico\_BEC.tex}: el espectro de una
+partícula en una caja periódica, en una caja de paredes duras y en una trampa armónica, en dos y
+tres dimensiones; los ensambles gran canónico y canónico exacto; el muestreo canónico exacto por
+ciclos de permutación; el Monte Carlo de Metropolis bosónico; la dinámica de relajación con un
+baño térmico (ecuación maestra determinista y su versión estocástica de Gillespie); el límite
+termodinámico con sus correcciones de tamaño finito, y la extensión con interacción débil de
+Hartree–Fock. La interfaz muestra el gas en una capa 2D y en una capa 3D trazada por la GPU, en
+una escala de color elegible, y abre gráficas en tiempo real (V-Plot) de cualquier parámetro
+físico. Este informe explica la física en la que se basa cada parte, resume cómo se desarrolló el
+programa y los problemas encontrados, y documenta la verificación (121 comprobaciones automáticas)
+y el rendimiento medido de cada modo.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Descripción del sistema}
+\label{sec:sistema}
+
+El programa calcula cómo se reparten $N$ bosones entre los estados cuánticos de una partícula a
+una temperatura $T$, y cómo cambia ese reparto con el tiempo cuando el gas está en contacto con un
+baño térmico. Por debajo de una temperatura crítica $T_c$, una fracción macroscópica de las
+partículas ocupa el estado fundamental: es el \emph{condensado}. El programa tiene dos partes:
+
+\begin{description}
+  \item[Motor C++ (\archivo{engine/}).] Biblioteca compartida \archivo{libbecengine.so} con una
+    API en C (\archivo{bec\_api.h}). Contiene el espectro de una partícula, los siete modos de
+    cálculo, los observables, las imágenes 2D y los volúmenes 3D que dibuja la interfaz. Se compila
+    con CMake (proyecto de CLion) y trae un programa de pruebas (\archivo{bec\_validation}) y una
+    herramienta de línea de comandos (\archivo{bec\_cli}) que escribe barridos en CSV.
+  \item[Simulador C\# (\archivo{sim/}).] Aplicación de escritorio Avalonia (solución de Rider) que
+    llama al motor mediante P/Invoke. La ventana principal tiene los controles a la izquierda, la
+    capa de visualización a la derecha y, en la barra superior, el botón \emph{V-Plot} (esquina
+    superior izquierda) y el selector de color de la escala (esquina superior derecha).
+\end{description}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+Componente & Versión en el equipo de desarrollo \\
+\midrule
+Compilador C++ & g++ 16.2 (C++17), CMake 3.21 \\
+.NET & SDK 8.0.417 (\texttt{net8.0}) \\
+Interfaz & Avalonia 11.3.11, CommunityToolkit.Mvvm 8.4.0, ColorPicker 11.3.11 \\
+Render 3D & OpenGL 3.3 core / GLES 3.0 (Mesa, Intel Iris Xe) con respaldo en CPU \\
+Sistema & Linux 7.2 (Debian), X11 \\
+\bottomrule
+\end{tabular}
+\caption{Tecnologías principales. El motor no depende de ninguna biblioteca externa: las funciones
+especiales (zeta de Riemann, funciones de Bose, theta de Jacobi) están implementadas en el propio
+motor.}
+\end{table}
+
+%======================================================================
+\section{Fundamentos físicos}
+\label{sec:fisica}
+
+Esta sección explica, sin dar por supuestos conocimientos previos de mecánica estadística
+cuántica, qué calcula el programa en cada modo. Las fórmulas son las del documento
+\archivo{modelo\_fisico\_BEC.tex}; los ejemplos numéricos se calcularon con el propio motor.
+Las referencias generales son los libros de Pitaevskii y Stringari~\cite{pitaevskii} y de Pethick y
+Smith~\cite{pethick}, y la revisión de Dalfovo y colaboradores~\cite{dalfovo}.
+
+\subsection{Bosones y condensación en pocas palabras}
+
+Las partículas cuánticas idénticas son indistinguibles: una configuración del gas queda
+determinada por los \emph{números de ocupación} $\{n_j\}$, cuántas partículas hay en cada estado
+$j$ de una partícula, y no por qué partícula está en cada estado. Para los bosones $n_j$ puede ser
+cualquier entero. En equilibrio a temperatura $T$, la ocupación media de un estado de energía
+$\varepsilon_j$ es la distribución de Bose–Einstein,
+\begin{equation}
+  f_j = \frac{1}{\ee^{(\varepsilon_j-\mu)/\kB T}-1},
+\end{equation}
+donde el potencial químico $\mu$ se ajusta para que $\sum_j f_j = N$. Como $f_j$ debe ser positivo,
+$\mu$ está siempre por debajo de la energía del fundamental $\varepsilon_0$. Al bajar la
+temperatura, los estados excitados solo pueden alojar un número máximo de partículas,
+$N_\mathrm{ex}^\mathrm{max}(T) = \sum_{j\neq0} 1/(\ee^{(\varepsilon_j-\varepsilon_0)/\kB T}-1)$,
+que se obtiene con $\mu\to\varepsilon_0$. Cuando $N$ supera ese máximo, el exceso
+$N_0 = N - N_\mathrm{ex}$ se acumula en el estado fundamental: eso es la condensación de
+Bose–Einstein. La temperatura a la que $N_\mathrm{ex}^\mathrm{max}(T_c) = N$ es la temperatura
+crítica del sistema finito, y el motor la calcula exactamente sumando sobre el espectro
+(\texttt{criticalTauFinite}).
+
+\subsection{El espectro de una partícula y las unidades}
+
+El motor trabaja con tres potenciales, en dos o tres dimensiones $d$:
+\begin{itemize}
+  \item \textbf{Caja periódica} de lado $L$: $\varepsilon_{\mathbf n} = \epsilon_u|\mathbf n|^2$,
+    $\mathbf n\in\mathbb Z^d$, con $\epsilon_u = 2\pi^2\hbar^2/(mL^2)$.
+  \item \textbf{Caja de paredes duras}: $\varepsilon_{\mathbf n} = \epsilon_u|\mathbf n|^2/4$ con
+    $n_i\ge1$; el fundamental tiene energía $d\,\epsilon_u/4$.
+  \item \textbf{Trampa armónica}: $\varepsilon_{\mathbf n} = \sum_i\hbar\omega_i n_i$ (sin la
+    energía de punto cero). Las frecuencias son $\omega_i = p_i\,\omega_u$ con $p_i$ enteros, lo
+    que permite trampas alargadas («cigarro») o achatadas («panqueque»).
+\end{itemize}
+
+Las energías se miden en unidades de $\epsilon$ ($\epsilon_u$ en la caja, $\hbar\bar\omega$ en la
+trampa, con $\bar\omega$ la media geométrica de las frecuencias), y la temperatura como
+$\tau = \kB T/\epsilon$. Los tres espectros comparten una forma útil: la energía sobre el
+fundamental es $\Delta = u\,(s - s_0)$ con $s$ entero ($s = |\mathbf n|^2$ en las cajas y
+$s = \sum_i p_i n_i$ en la trampa). Por eso el motor no enumera estados uno a uno: trabaja por
+\emph{niveles} $(\Delta_l, g_l)$, cuya degeneración $g_l$ obtiene por convolución de los conteos
+de cada eje. En la trampa 3D isótropa, por ejemplo, $g_\ell = (\ell+1)(\ell+2)/2$.
+
+Solo se incluyen los niveles con $\Delta_l/\tau \le \Lambda = -\ln\delta_\mathrm{tol}$
+(por defecto $\delta_\mathrm{tol} = 10^{-14}$, $\Lambda\approx32$): los demás contribuyen con un
+error relativo menor que $\delta_\mathrm{tol}$.
+
+\subsection{Ensamble gran canónico}
+
+En el ensamble gran canónico el gas intercambia partículas con un depósito y $N$ solo se fija en
+promedio. Es el cálculo más rápido y el punto de partida de los demás. El motor resuelve la
+ecuación del número en la variable $\alpha = (\varepsilon_0-\mu)/\kB T > 0$ con un método de Newton
+protegido por bisección en $\ln\alpha$: la raíz está siempre en el intervalo
+$[\ln(1+1/N),\ \ln(1+\tilde Z_1/N)]$, de modo que el método converge siempre, típicamente en
+cinco iteraciones. Con $\alpha$ se obtienen $N_0$, la energía, la entropía, la energía libre, la
+presión (en la caja, $P = 2E/dV$), el calor específico a $N$ fijo, la compresibilidad y
+$(\partial\mu/\partial T)_N$.
+
+El ensamble gran canónico tiene un defecto conocido: predice fluctuaciones del condensado
+$\avg{\delta N_0^2} = N_0(N_0+1)$, del orden de $N^2$ por debajo de $T_c$. Es la
+\emph{catástrofe de fluctuaciones gran canónica}~\cite{politzer}: un gas aislado no puede tener
+fluctuaciones del tamaño de todo el gas. Para eso está el ensamble canónico.
+
+\subsection{Ensamble canónico exacto}
+
+Con $N$ fijo, la función de partición de $N$ bosones ideales se obtiene por la recursión
+\begin{equation}
+  Z_N(\beta) = \frac1N\sum_{k=1}^{N} Z_1(k\beta)\,Z_{N-k}(\beta),\qquad Z_0 = 1,
+\end{equation}
+donde $Z_1(k\beta)$ es la función de partición de una partícula a temperatura $T/k$~\cite{borrmann}.
+El motor la evalúa en escala logarítmica (todos los términos son positivos, así que no hay
+cancelaciones) con un coste proporcional a $N^2$. De la misma recursión, con las derivadas de
+$Z_1$, salen la energía media y su varianza, y por tanto el calor específico exacto. La
+probabilidad de que el fundamental tenga al menos $k$ partículas es $Z_{N-k}/Z_N$, lo que da la
+distribución completa $P(N_0)$ y las fluctuaciones canónicas del condensado, que son mucho
+menores que las gran canónicas.
+
+La recursión tiene una interpretación geométrica: cada término $Z_1(k\beta)Z_{N-k}/(NZ_N)$ es la
+probabilidad $P_N(k)$ de que una partícula dada pertenezca a un \emph{ciclo de permutación} de
+longitud $k$~\cite{krauth}. En la fase normal los ciclos son cortos; en el condensado aparecen
+ciclos largos, de longitud comparable a $N_0$. El programa muestra $\avg{\ell}$ y la fracción de
+ciclos más largos que $\sqrt N$ ($\Pi_\mathrm{largo}$) como parámetro de orden alternativo.
+
+\paragraph{Muestreo canónico exacto.} Con los $Z_M$ ya calculados se pueden generar
+configuraciones $\{n_j\}$ independientes y exactamente distribuidas según $\ee^{-\beta E}/Z_N$, sin
+cadena de Markov: se elige la longitud de un ciclo con probabilidad $P_M(\ell)$, se coloca el ciclo
+en un nivel con probabilidad proporcional a $g_j\ee^{-\ell\beta\Delta_j}$ y se repite con las
+$M-\ell$ partículas restantes. Cada paso del modo «Muestreo canónico exacto» es una de esas
+configuraciones, de modo que se ven las fluctuaciones reales de $N_0$ y de $E$.
+
+\subsection{Monte Carlo de Metropolis}
+
+El Monte Carlo trabaja directamente con los enteros $n_j$ de cada estado (no por niveles). Un
+movimiento lleva una partícula de un estado $i$ a un estado vecino $j$ en la red de números
+cuánticos, y se acepta con probabilidad
+\begin{equation}
+  A(i\to j) = \min\left[1,\ \frac{n_j+1}{n_i}\,\ee^{-\beta(\varepsilon_j-\varepsilon_i)}\right].
+\end{equation}
+El factor $(n_j+1)/n_i$ es la \emph{estimulación bosónica}: una partícula prefiere ir donde ya hay
+muchas. Es lo que genera la condensación; sin él (opción «Bosones» desmarcada) se recupera la
+estadística clásica de Maxwell–Boltzmann. La simulación parte de una configuración clásica, y por
+debajo de $T_c$ se ve cómo las partículas se van acumulando en el fundamental.
+
+\subsection{Dinámica: ecuación maestra y Gillespie}
+
+Los modos anteriores describen el equilibrio. Para ver cómo \emph{se forma} el condensado hace falta
+dinámica. El modelo acopla el gas a un baño a temperatura $T(t)$ con tasas de transición
+$W_{i\to j} = \Gamma_{ij}\ee^{-\beta(\varepsilon_j-\varepsilon_i)/2}$, que cumplen el balance
+detallado. La ecuación maestra cuántica para las ocupaciones medias es
+\begin{equation}
+  \frac{\mathrm d f_i}{\mathrm dt} = \sum_{j\neq i}\Big[W_{j\to i}f_j(1+f_i) - W_{i\to j}f_i(1+f_j)\Big].
+\end{equation}
+Su punto fijo es exactamente la distribución de Bose–Einstein y la energía libre $\mathcal F[f]$
+decrece con el tiempo.
+
+\paragraph{Cómo se integra.} Con $\Gamma_{ij} = \Gamma/\mathcal N$ uniforme (con
+$\mathcal N = \tilde Z_1(\beta_c/2)$, para que las tasas sean de orden $\Gamma$ cerca de $T_c$), la
+suma sobre $j$ factoriza en dos sumas globales $A$ y $B$, y cada nivel obedece
+$\dot f_a = P_a - Q_a f_a$: el coste por paso es proporcional al número de niveles $L$, no a $L^2$.
+Los niveles altos son \emph{rígidos} (sus tasas crecen como $\ee^{\beta\Delta/2}$), así que el motor
+usa un integrador exponencial, estable para cualquier paso, y corrige el número de partículas tras
+cada subpaso en la dirección de $\alpha$ ($\delta f\propto f(1+f)$). Con $\Gamma = 1$ y una trampa
+2D, el gas enfriado de $1.5\,T_c$ a $0.5\,T_c$ relaja en unos $50/\Gamma$ y llega a la distribución
+de Bose–Einstein con error relativo menor que $10^{-6}$.
+
+\paragraph{Versión estocástica (Gillespie).} La ecuación maestra describe promedios. La versión
+estocástica trabaja con enteros: cada salto $i\to j$ ocurre con tasa
+$r_{i\to j} = W_{i\to j}n_i(1+n_j)$ y el tiempo hasta el siguiente salto es $\Delta t = -\ln U/R$,
+con $R$ la tasa total~\cite{gillespie}. La misma factorización da
+$R = \gamma\,A\,B$, con
+$A = \sum_i n_i\ee^{\beta\Delta_i/2}$ (estados ocupados) y
+$B = \sum_j\ee^{-\beta\Delta_j/2} + \sum_j n_j\ee^{-\beta\Delta_j/2}$ (vacío más ocupados). El
+origen se elige proporcional a $n_i\ee^{\beta\Delta_i/2}$ y el destino de la mezcla «vacío» u
+«ocupados». La parte del vacío se muestrea exactamente eje por eje, porque
+$\ee^{-\beta\Delta/2}$ es un producto de factores de cada eje. Los pares $i=j$ son eventos nulos,
+que no cambian el estado y mantienen exacto el tiempo. Con árboles de Fenwick~\cite{fenwick} cada
+evento cuesta $O(\log M)$, con $M$ el número de estados ocupados. A diferencia de la ecuación
+maestra, Gillespie conserva $N$ exactamente, así que su estado estacionario es el canónico.
+
+\subsection{Límite termodinámico y tamaño finito}
+
+Para $N\to\infty$ la densidad de estados toma la forma $D(\varepsilon) = C_\gamma\varepsilon^{\gamma-1}$,
+con $\gamma = d/2$ en la caja y $\gamma = d$ en la trampa. Si $\gamma>1$ hay condensación, con
+\begin{equation}
+  \kB T_c = \left[\frac{N}{C_\gamma\Gamma(\gamma)\zeta(\gamma)}\right]^{1/\gamma},\qquad
+  \frac{N_0}{N} = 1-\left(\frac{T}{T_c}\right)^{\gamma}.
+\end{equation}
+La caja 2D ($\gamma = 1$) no condensa en el límite termodinámico: $\zeta(1)$ diverge. Por encima de
+$T_c$ el motor resuelve $g_\gamma(z) = N/(C_\gamma\Gamma(\gamma)\tau^\gamma)$ para la fugacidad, con
+las funciones de Bose $g_s(z) = \sum_k z^k/k^s$ evaluadas con la expansión de
+Robinson~\cite{robinson} cerca de $z=1$. Estas son las curvas de referencia que V-Plot superpone a
+los resultados de $N$ finito.
+
+Con $N$ finito, $T_c$ se desplaza~\cite{grossmann,ketterle}. Para $N = 5000$ el motor da:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Sistema & $\tau_c(N)$ exacto & $\tau_c(\infty)$ & Desplazamiento \\
+\midrule
+Trampa 3D isótropa & 15.38 & 16.08 & $-4.4\,\%$ (fórmula: $-0.7275\,N^{-1/3} = -4.3\,\%$) \\
+Trampa 2D isótropa & 53.91 & 55.13 & $-2.2\,\%$ \\
+Caja periódica 3D & 52.06 & 49.07 & $+6.1\,\%$ \\
+Caja periódica 2D & 250.7 & — (no hay BEC) & — \\
+\bottomrule
+\end{tabular}
+\caption{Temperatura crítica de $N=5000$ bosones. En la trampa los niveles discretos retrasan la
+condensación; en la caja periódica, la brecha $\epsilon_u$ al primer excitado la adelanta.}
+\end{table}
+
+A $N$ finito $T_c$ no es un punto nítido, y el motor da cuatro estimadores: el máximo de
+$|\mathrm d^2\eta_0/\mathrm dT^2|$, el máximo del calor específico, el máximo de $\avg{\delta N_0^2}$ y
+el cruce de $\eta_0 = N_0/N$ con un umbral. Para una trampa 3D con $N = 500$ salen
+$\tau_c = 6.68,\ 6.44,\ 6.37$ y $6.54$, frente a $\tau_c(N) = 6.78$ y $\tau_c(\infty) = 7.46$.
+
+\subsection{Interacción débil: Hartree–Fock}
+
+Los átomos reales interactúan. En un gas diluido la interacción se describe con la longitud de
+dispersión $a_s$ y la constante $g = 4\pi\hbar^2a_s/m$. En la aproximación de Hartree–Fock cada
+partícula siente el campo medio de las demás:
+
+\begin{itemize}
+  \item \textbf{Caja (gas uniforme).} Las energías se desplazan a
+    $\tilde\varepsilon_{k\neq0} = \varepsilon_k + 2gn$ y $\tilde\varepsilon_0 = g(2n-n_0)$. Visto desde
+    el fundamental, los excitados quedan una brecha $g\,n_0$ más arriba, y el motor resuelve
+    juntos $N_0$ y $\mu$ por bisección. La brecha \emph{suprime} la nube térmica: con
+    $a_s = 0.01\,L$, $N = 2000$ y $T = 0.7\,T_c$ el condensado sube de 865 (gas ideal) a 1593. La
+    energía incluye $E_\mathrm{int} = (g/2V)(2N^2-N_0^2)$.
+  \item \textbf{Trampa (aproximación de densidad local).} En cada punto el gas se trata como
+    uniforme con el potencial químico local $m = \mu - V(\mathbf r)$. El condensado tiene el perfil
+    de Thomas–Fermi, $n_0 = \max[0,\ (m - 2gn_\mathrm{th})/g]$, y la nube térmica
+    $n_\mathrm{th} = \lambda_T^{-d}g_{d/2}(\ee^{(m-2gn)/\kB T})$ (modelo de Hartree–Fock–Popov). A
+    $T\to0$ el motor reproduce $\mu = \tfrac12\hbar\bar\omega\,(15Na_s/a_\mathrm{ho})^{2/5}$ con error
+    menor que $10^{-6}$, y la interacción baja $T_c$ en
+    $\delta T_c/T_c\approx-1.33\,(a_s/a_\mathrm{ho})N^{1/6}$~\cite{giorgini}: para $N = 10^6$ y
+    $a_s = 0.001\,a_\mathrm{ho}$, el motor da $-1.39\,\%$ frente a $-1.33\,\%$ de la fórmula de primer
+    orden. En la capa 3D se ve el efecto: el condensado de Thomas–Fermi es mucho más ancho y menos
+    denso que la gaussiana del gas ideal (pico de densidad $\sim30$ frente a $\sim500$ con
+    $N = 5000$, $a_s = 0.005\,a_\mathrm{ho}$).
+\end{itemize}
+
+En dos dimensiones se usa el acoplamiento cuasi-2D $g = \sqrt{8\pi}\hbar^2a_s/(ma_z)$ con
+$a_z = L$ o $a_\mathrm{ho}$. En 2D la función $g_1$ diverge en $z = 1$, así que el criterio estándar
+de Popov no permitiría condensado: el motor toma la solución condensada que alcanza la iteración
+desde una nube térmica vacía (sección~\ref{sec:limitaciones}).
+
+\subsection{De la física a la imagen}
+\label{sec:imagen}
+
+Las capas muestran tres magnitudes:
+\begin{itemize}
+  \item \textbf{Ocupación de estados} $\avg{n(n_x,n_y)}$: un píxel por estado de la red de números
+    cuánticos. Es lo que calculan directamente todos los modos; el condensado es el píxel del
+    fundamental. En 3D se suma sobre $n_z$ o se toma el corte del fundamental.
+  \item \textbf{Densidad espacial.} En la trampa, el condensado es la gaussiana del fundamental y la
+    nube térmica se reconstruye semiclásicamente a partir de las ocupaciones por nivel,
+    $n_\mathrm{th}(\mathbf r)\propto\int(E-V)^{d/2-1}f(E)\,\mathrm dE$, normalizada a $N_\mathrm{ex}$.
+    Así funciona igual con el equilibrio que con la dinámica. Es la imagen bimodal clásica de los
+    experimentos: un pico estrecho sobre una nube ancha. Las imágenes 2D de un sistema 3D son
+    densidades de columna, como las de absorción. En la caja periódica la densidad es uniforme,
+    condensado incluido.
+  \item \textbf{Momentos o tiempo de vuelo.} En la trampa el condensado es estrecho en momento
+    (y con la anisotropía invertida respecto al espacio real) y la nube térmica es isótropa. En la
+    caja se dibuja la red de momentos $\mathbf k = 2\pi\mathbf n/L$.
+\end{itemize}
+
+Comprobado: la densidad 3D integrada sobre el volumen da $N$ (5000.0 en las cajas, 5000.2 en la
+trampa; la pequeña diferencia es la nube fuera de la ventana). La escala de color es logarítmica
+por defecto, con un rango ajustable de décadas, porque el condensado puede ser cientos de veces más
+denso que la nube térmica.
+
+La capa 3D dibuja el volumen de tres formas: \emph{nube luminosa} (emisión proporcional a $v^2$ y
+absorción a $v^6$, con $v$ el valor normalizado, para que la nube térmica brille y solo el núcleo
+denso ocluya), \emph{densidad de columna} $\int\rho\,\mathrm dl$ a lo largo de la visual (la imagen
+de absorción desde cualquier ángulo) y \emph{máxima intensidad}. Para un sistema 2D muestra la
+densidad como relieve.
+
+%======================================================================
+\section{Estado previo}
+
+El directorio del proyecto contenía solo el documento \archivo{modelo\_fisico\_BEC.tex}, con las
+ecuaciones del modelo (secciones 1 a 11). No había código ni control de versiones. Todo lo descrito
+aquí se escribió en cuatro sesiones de trabajo el 24 de noviembre de 2026 y se guardó después en
+git en cuatro commits: el modelo (\texttt{d66396d}), el motor (\texttt{d487f26}), el simulador
+(\texttt{64f5b4a}) y esta documentación.
+
+%======================================================================
+\section{Desarrollo}
+\label{sec:desarrollo}
+
+\subsection{Funciones por sesión}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}p{3.3cm}X@{}}
+\toprule
+Sesión & Trabajo realizado \\
+\midrule
+1. Motor y capa 2D &
+  Motor C++ completo de las secciones 1 a 9 y 11 del modelo (espectros, gran canónico, canónico
+  exacto, muestreo, Metropolis, ecuación maestra, límite termodinámico, tamaño finito, estimadores
+  de $T_c$, pruebas V1--V8). Simulador Avalonia con los controles a la izquierda, la capa 2D en
+  escala de rojos a la derecha y V-Plot en la esquina superior izquierda: la temperatura por
+  defecto, cualquier parámetro físico a elegir, eje X en tiempo o en $T/T_c$, referencias del
+  límite termodinámico, curva de equilibrio, distribuciones y exportación a CSV. \\
+2. Capa 3D y color &
+  Volúmenes 3D en el motor (\texttt{bec\_render\_volume}); capa 3D con trazado de rayos en CPU
+  (nube, columna, MIP y relieve para sistemas 2D) y cámara con el ratón; selector de color de la
+  escala en la esquina superior derecha, con colores rápidos, selector libre, botón
+  \emph{Restablecer} (rojo) y persistencia entre sesiones. \\
+3. Gillespie, HF, ejes, GPU &
+  Modo Gillespie estocástico (§6) y modo Hartree–Fock (§10) con el parámetro $a_s$; ejes en blanco;
+  render de la capa 3D en la GPU con OpenGL y respaldo automático en CPU. \\
+4. Optimización &
+  Hartree–Fock en la trampa reescrito con una tabla del potencial químico local: de 266\,ms a
+  17\,ms por temperatura en 2D, para que la rampa sea fluida. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Problemas encontrados y soluciones}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}p{4.6cm}X@{}}
+\toprule
+Problema & Solución \\
+\midrule
+La ecuación maestra no llegaba al equilibrio en la prueba &
+  No era un error: el gas relaja en unos $50/\Gamma$ y la prueba integraba $100/\Gamma$. Integrando
+  $1000/\Gamma$ el error final es menor que $10^{-6}$. \\
+Niveles altos rígidos en la ecuación maestra (tasas $\sim\ee^{\beta\Delta/2}$) &
+  Integrador exponencial con $A$ y $B$ congelados en cada subpaso; niveles con $\beta\Delta>400$
+  se desactivan para evitar desbordamientos. \\
+La curva de equilibrio de V-Plot tardaba $\sim20$\,s &
+  Con $N = 5000$ hacía 150 recursiones canónicas. La ecuación maestra relaja al equilibrio gran
+  canónico, así que esa es su referencia; el canónico se reserva a los modos canónicos (y a los
+  estocásticos con $N\le3000$). \\
+Campos de la rampa cortados &
+  La coma decimal del idioma no cabía con los botones del control numérico; se quitaron los
+  botones y se añadieron etiquetas. \\
+La capa 3D se quedaba en «Esperando al motor» con sistemas 2D &
+  \texttt{Math.Clamp} recibía un máximo negativo con una dimensión de tamaño 1, y el despachador de
+  Avalonia tragaba la excepción. Se corrigió el límite y el temporizador ahora muestra los errores en
+  la barra de estado. \\
+Nube térmica invisible o núcleo oculto en la nube luminosa &
+  Se separaron emisión ($\propto v^2$) y absorción ($\propto v^6$). \\
+Trampas anisótropas en una caja cúbica &
+  La extensión del volumen es ahora $\propto 1/\omega_i$ en cada eje. \\
+Bandas al mirar el relieve desde abajo &
+  La cara inferior se dibuja como suelo liso y, en el relieve, la cámara no baja de $7^\circ$. \\
+\texttt{GlInterface} de Avalonia no incluye \texttt{glTexImage3D} ni \texttt{glUniform1i/3f} &
+  Cargador propio de funciones GL con \texttt{GetProcAddress} y punteros a función. \\
+Prueba de Hartree–Fock en la caja con la expectativa equivocada &
+  Se esperaba menos condensado que en el gas ideal; la física da más (la brecha $gn_0$ suprime las
+  excitaciones). Se corrigió la prueba, no el motor. \\
+Hartree–Fock en la trampa 2D: 266\,ms por temperatura &
+  Ver la sección~\ref{sec:hf-opt}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Optimización de Hartree–Fock en la trampa}
+\label{sec:hf-opt}
+
+La primera versión resolvía el perfil autoconsistente con una iteración de punto fijo sobre una
+malla radial de 900 puntos, dentro de una bisección en $\mu$, y lo repetía tres veces por
+temperatura (dos más para el calor específico por diferencias finitas). En 2D eran unas 6000
+iteraciones de malla por solución: 266\,ms por cada cambio de temperatura, y una rampa a saltos.
+
+En la aproximación de densidad local cada punto solo depende de su potencial químico local
+$m = \mu - V$. Con $y = m - 2gn_\mathrm{th}$ el problema se reduce a una ecuación escalar,
+\begin{equation}
+  D(y) = \frac{m-y}{2g} - \lambda_T^{-d}\,g_{d/2}\!\left(\ee^{-|y|/\kB T}\right) = 0,
+\end{equation}
+con $n_0 = \max(y,0)/g$. El motor la resuelve en unos 4000 valores de $m$ por temperatura y guarda
+una tabla; después, ajustar $\mu$ para que el total sea $N$ solo consulta la tabla. Dos detalles
+mantienen la precisión: se interpola solo $n_\mathrm{th}$ (continua) y se derivan de ella $n_0$ y la
+fugacidad, para no crear condensado espurio al interpolar a través del umbral, y en 3D el umbral
+$m_c = 2g\lambda_T^{-3}\zeta(3/2)$ cae exactamente en un nodo de la tabla.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{Antes} & \multicolumn{2}{c}{Después} \\
+Trampa, $N = 5000$, $a_s = 0.005\,a_\mathrm{ho}$ & 2D & 3D & 2D & 3D \\
+\midrule
+Paso con cambio de temperatura & 266\,ms & 54\,ms & 17.8\,ms & 14.5\,ms \\
+$N_0$ a $0.7\,T_c$ & 2114 & 2620.2 & 2123 & 2617.3 \\
+$\delta T_c/T_c$ ($N = 10^6$, $a_s = 0.001$; fórmula $-1.33\,\%$) & \multicolumn{2}{c}{$-1.335\,\%$} & \multicolumn{2}{c}{$-1.39\,\%$} \\
+\bottomrule
+\end{tabular}
+\caption{Efecto de la optimización. En la aplicación, una rampa de 10\,s en modo Hartree–Fock 2D
+avanza exactamente a la velocidad nominal (10 pasos/s), con unas 36 actualizaciones por segundo.}
+\end{table}
+
+%======================================================================
+\section{Verificación}
+\label{sec:verificacion}
+
+\subsection{Pruebas automáticas del motor}
+
+\archivo{engine/build/bec\_validation} ejecuta 121 comprobaciones en 1.3\,s. Siguen las pruebas V1
+a V8 de la sección 11 del modelo y añaden las del espectro, la dinámica y las extensiones:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}p{4.5cm}cX@{}}
+\toprule
+Grupo & N.º & Qué comprueba \\
+\midrule
+Funciones especiales & 11 & $\zeta(3/2)$, $\zeta(5/2)$, $\zeta(2)$, $\zeta(3)$, $\zeta(-1)$, $\zeta(1/2)$; $g_s(z)$
+  frente a series directas; $\vartheta$ con resumación de Poisson (errores $<10^{-10}$). \\
+Espectro & 22 & $\tilde Z_1$, $\tilde Y_1$, $\tilde X_1$ por niveles frente a formas cerradas en las tres
+  geometrías y dos dimensiones; degeneraciones. \\
+V1: $\sum\avg{n_j} = N$ & 36 & GC y canónico en seis sistemas; $\sum P(N_0)=1$, $\sum P_N(\ell)=1$;
+  $F = E - TS$. \\
+V2: $T\to\infty$ & 5 & Ocupaciones de Maxwell–Boltzmann; $E\to\gamma N\kB T$, $C\to\gamma N\kB$. \\
+V3: $T\to0$ & 4 & $N_0\to N$ y $E\to N\varepsilon_0$ (GC y canónico). \\
+V4: $N\to\infty$ & 4 & $\eta_0 = 1-t^\gamma$ con $N = 10^7$; corrección finita de la trampa 3D. \\
+V5: $N = 1, 2$ & 6 & $Z_1$ y $Z_2 = \tfrac12[Z_1(\beta)^2 + Z_1(2\beta)]$. \\
+V6: MC $\leftrightarrow$ exacto & 3 & Muestreo exacto y Metropolis frente a la recursión ($N = 60$). \\
+V7: GC $\leftrightarrow$ canónico & 4 & Ocupaciones de excitados y energía con $N = 5000$. \\
+V8: $C_N$ & 6 & Calor específico de la recursión frente a $\mathrm dE/\mathrm dT$ (error $<10^{-5}$). \\
+Dinámica & 4 & La ecuación maestra conserva $N$, $\mathcal F$ decrece y relaja a Bose–Einstein. \\
+Gillespie & 3 & $N$ conservado; $\avg{N_0}$ y $\avg{E}$ temporales frente al canónico exacto ($<4\,\%$). \\
+Hartree–Fock & 9 & Caja con $a_s=0$ igual al ideal; $N_0+N_\mathrm{ex}=N$; $F=E-TS$; $T\to0$; $\mu$ de
+  Thomas–Fermi; desplazamiento de $T_c$. \\
+Límite termodinámico & 3 & $\tau_c(\infty)$ en caja y trampa; salto de $C/N\kB$ en $T_c$ de la trampa 3D
+  ($9\zeta(3)/\zeta(2) = 6.577$). \\
+Estimadores de $T_c$ & 1 & El máximo de $C_N$ cae cerca de $T_c$. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Algunos valores: el muestreo exacto da $\avg{N_0} = 37.53$ frente a 37.55 exacto; Metropolis, 38.27
+(aceptación 24\,\%); Gillespie, 37.37 (183\,437 eventos, 15.5\,\% nulos). El desplazamiento finito de
+$T_c$ en la trampa 3D con $N = 10^7$ es $-0.340\,\%$ frente a $-0.338\,\%$ de la fórmula.
+
+\subsection{Pruebas de la interfaz}
+
+La interfaz se probó en la pantalla X del equipo, manejando la aplicación real con \texttt{xdotool}
+y revisando capturas: rampa de enfriamiento en la ecuación maestra (la temperatura sigue la rampa
+y el condensado crece con retraso respecto al equilibrio); V-Plot con la temperatura por defecto,
+cambio a $\eta_0$ frente a $T/T_c$ con la referencia del límite termodinámico y la curva de
+equilibrio; Metropolis en la vista de estados; capa 3D con relieve (sistema 2D), nube luminosa,
+columna y MIP (sistema 3D, isótropo y con $\omega_z = 3$); rotación con el ratón en CPU y en GPU, con
+la caja de referencia alineada; selector de color (cian y \emph{Restablecer}, con el archivo de
+preferencias actualizado); Gillespie en ejecución y Hartree–Fock en 3D y con rampa en 2D. No hay
+pruebas automáticas de la interfaz.
+
+%======================================================================
+\section{Rendimiento}
+\label{sec:rendimiento}
+
+\subsection{Cómo se midió}
+
+Portátil con Intel Core i5-1235U (10 núcleos, 12 hilos) y 7.5\,GiB de RAM, Linux; motor compilado en
+Release (\texttt{-O3}). Cada valor es la mediana de 5 a 7 repeticiones a través de la API C, con
+$N = 5000$ y $T = 0.7\,T_c$. El simulador ejecuta el motor en un hilo propio, con una pausa de 8\,ms entre pasos (hasta unos
+100 pasos por segundo), y dibuja a 30 imágenes por segundo, así que un paso de menos de 20\,ms es
+fluido: con Hartree–Fock 2D (26\,ms por iteración) se observan 36 actualizaciones por segundo.
+
+\subsection{Tiempo de cada paso}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Modo (trampa armónica) & Paso a $T$ fija & Paso con cambio de $T$ & Notas \\
+\midrule
+Gran canónico & 0.01\,ms & 0.13\,ms (2D) / 0.04\,ms (3D) & Newton, 5 iteraciones \\
+Canónico exacto & 0.01\,ms & 70\,ms & recursión $O(N^2)$ \\
+Muestreo canónico & 0.2--0.5\,ms & 70\,ms & una configuración por paso \\
+Metropolis (2 barridos) & 0.3\,ms & 0.3--0.4\,ms & 10\,000 movimientos \\
+Ecuación maestra & 0.05--0.24\,ms & 0.1--0.4\,ms & subpasos exponenciales \\
+Gillespie & 0.7\,ms & 0.9\,ms & $O(\log M)$ por evento \\
+Hartree–Fock & 0.01\,ms & 17.8\,ms (2D) / 14.5\,ms (3D) & tabla en $m$ + $C_V$ \\
+\bottomrule
+\end{tabular}
+\caption{Tiempo de un paso del motor. En las cajas los tiempos son parecidos; la ecuación maestra
+en la caja dura 2D sube a 4\,ms por su mayor número de niveles, y Hartree–Fock en la caja tarda
+1--9\,ms.}
+\end{table}
+
+La recursión canónica crece como $N^2$: 2.5\,ms con $N = 1000$, 71\,ms con 5000 y 938\,ms con
+20\,000. Por eso los modos canónicos limitan $N$ a 30\,000, y conviene usar el gran canónico o la
+dinámica para $N$ mayores.
+
+\subsection{Imágenes y volúmenes}
+
+La imagen de la capa 2D tarda 0.04 a 0.7\,ms en el motor. El volumen de $72^3$ que usa la capa 3D,
+0.1 a 0.8\,ms en las cajas y unos 3.5\,ms en la trampa 3D (2.4\,ms con Hartree–Fock). El trazado de
+rayos en CPU se reparte entre los núcleos con \texttt{Parallel.For}; en GPU, un fragment shader traza
+un rayo por píxel y la CPU solo convierte el volumen a medio flotante y estima el máximo de la
+columna con 56$\times$56 rayos. No se midió el tiempo por imagen en la GPU; en las pruebas la capa
+rotaba sin saltos.
+
+\subsection{Memoria y disco}
+
+La biblioteca del motor ocupa 176\,KB; la carpeta de salida del simulador en Debug, 128\,MB
+(casi todo, bibliotecas de Avalonia y Skia). Un volumen de $128^3$ ocupa 8\,MB en el motor y
+otros 8\,MB como textura RG16F.
+
+%======================================================================
+\section{Estado actual y limitaciones}
+\label{sec:limitaciones}
+
+\begin{itemize}
+  \item \textbf{Hartree–Fock en 2D}: el criterio estándar de Popov no permite condensado en 2D,
+    porque $g_1(1)$ diverge. El motor toma la rama condensada que alcanza la iteración desde una
+    nube térmica vacía; el campo medio por densidad local admite también una solución sin
+    condensado. El resultado 2D debe leerse como un cuasi-condensado de campo medio, no como una
+    predicción cuantitativa (en 2D la física correcta es la de Berezinskii–Kosterlitz–Thouless).
+  \item \textbf{Hartree–Fock en la trampa}: las vistas de estados y de momentos usan ocupaciones
+    efectivas (gas ideal ajustado a $N_0$ y $N_\mathrm{ex}$ de Hartree–Fock); solo la densidad
+    espacial es la autoconsistente. No hay dinámica con interacción ni Gross–Pitaevskii fuera de
+    Thomas–Fermi. En la caja dura se usa la fórmula de la caja periódica con densidad uniforme.
+  \item \textbf{Caja dura}: la nube térmica de la vista espacial es una aproximación de
+    Maxwell–Boltzmann por ejes.
+  \item \textbf{Ecuación maestra y Gillespie}: $\Gamma_{ij}$ uniforme (todos los estados acoplados
+    por igual); no hay acoplamiento por vecinos ni dependencia energética de las tasas. La ecuación
+    maestra conserva $N$ por reproyección, no por construcción.
+  \item \textbf{Metropolis}: solo movimientos a estados vecinos, que termalizan despacio en sistemas
+    grandes (del orden de $\tau_c^2$ barridos).
+  \item \textbf{Canónico}: coste $N^2$; limitado a $N\le30\,000$.
+  \item \textbf{Capa 3D}: en la vista de ocupación de estados, los estados térmicos se ven tenues
+    (pocas partículas por estado). Con 128$^3$ y la CPU la fluidez baja; la GPU no tiene ese problema.
+  \item \textbf{Pruebas}: solo el motor tiene pruebas automáticas; la interfaz se probó a mano.
+  \item \textbf{Plataformas}: probado solo en Linux con X11. El código de carga de la biblioteca
+    contempla Windows y macOS, pero no se ha compilado ni ejecutado allí.
+\end{itemize}
+
+%======================================================================
+\section{Recomendaciones}
+
+\begin{enumerate}
+  \item Añadir integración continua que compile el motor y ejecute \archivo{bec\_validation}.
+  \item Añadir pruebas automáticas de la interfaz (al menos del controlador y de los ViewModels)
+    y de la API C desde C\#.
+  \item Sustituir Hartree–Fock en 2D por un modelo adecuado (BKT o Monte Carlo clásico de campo) y
+    añadir la dinámica de Gross–Pitaevskii para ver el condensado interactuante fuera del equilibrio.
+  \item Tasas de la ecuación maestra dependientes de la energía (colisiones con el baño) y
+    acoplamiento por vecinos.
+  \item Probar y empaquetar en Windows (CMake con MSVC y \texttt{dotnet publish}).
+  \item Medir el tiempo por imagen en la GPU y añadir un límite de pasos adaptativo en el shader para
+    volúmenes de 128$^3$.
+\end{enumerate}
+
+%======================================================================
+\begin{thebibliography}{99}
+\bibitem{pitaevskii} L.~Pitaevskii y S.~Stringari, \emph{Bose--Einstein Condensation and Superfluidity},
+  Oxford University Press, 2016.
+\bibitem{pethick} C.~J.~Pethick y H.~Smith, \emph{Bose--Einstein Condensation in Dilute Gases}, 2.ª ed.,
+  Cambridge University Press, 2008.
+\bibitem{dalfovo} F.~Dalfovo, S.~Giorgini, L.~P.~Pitaevskii y S.~Stringari, «Theory of Bose--Einstein
+  condensation in trapped gases», \emph{Rev. Mod. Phys.} \textbf{71}, 463 (1999).
+\bibitem{politzer} H.~D.~Politzer, «Condensate fluctuations of a trapped, ideal Bose gas»,
+  \emph{Phys. Rev. A} \textbf{54}, 5048 (1996).
+\bibitem{borrmann} P.~Borrmann y G.~Franke, «Recursion formulas for quantum statistical partition
+  functions», \emph{J. Chem. Phys.} \textbf{98}, 2484 (1993).
+\bibitem{krauth} W.~Krauth, \emph{Statistical Mechanics: Algorithms and Computations}, Oxford
+  University Press, 2006.
+\bibitem{gillespie} D.~T.~Gillespie, «Exact stochastic simulation of coupled chemical reactions»,
+  \emph{J. Phys. Chem.} \textbf{81}, 2340 (1977).
+\bibitem{fenwick} P.~M.~Fenwick, «A new data structure for cumulative frequency tables»,
+  \emph{Softw. Pract. Exp.} \textbf{24}, 327 (1994).
+\bibitem{robinson} J.~E.~Robinson, «Note on the Bose--Einstein integral functions», \emph{Phys. Rev.}
+  \textbf{83}, 678 (1951).
+\bibitem{grossmann} S.~Grossmann y M.~Holthaus, «On Bose--Einstein condensation in harmonic traps»,
+  \emph{Phys. Lett. A} \textbf{208}, 188 (1995).
+\bibitem{ketterle} W.~Ketterle y N.~J.~van Druten, «Bose--Einstein condensation of a finite number of
+  particles trapped in one or three dimensions», \emph{Phys. Rev. A} \textbf{54}, 656 (1996).
+\bibitem{giorgini} S.~Giorgini, L.~P.~Pitaevskii y S.~Stringari, «Condensate fraction and critical
+  temperature of a trapped interacting Bose gas», \emph{Phys. Rev. A} \textbf{54}, R4633 (1996).
+\end{thebibliography}
+
+\end{document}
