@@ -1,0 +1,53 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:BecSim.ViewModels"
+        xmlns:ctl="using:BecSim.Controls"
+        xmlns:sim="using:BecSim.Simulation"
+        x:Class="BecSim.Views.VPlotWindow"
+        x:DataType="vm:VPlotViewModel"
+        x:Name="Root"
+        Title="{Binding Title}"
+        Width="980" Height="620" MinWidth="640" MinHeight="420"
+        Background="{StaticResource PanelBg}">
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="#121216" Padding="12,8">
+      <WrapPanel Orientation="Horizontal">
+        <StackPanel Margin="0,0,16,4">
+          <TextBlock Classes="label" Text="Parámetro físico" Margin="0,0,0,2" />
+          <ComboBox Width="330" ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice}"
+                    MaxDropDownHeight="520">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="sim:PlotChoice">
+                <TextBlock Text="{Binding Title}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+        <StackPanel Margin="0,0,16,4" IsVisible="{Binding IsTimeSeries}">
+          <TextBlock Classes="label" Text="Eje X" Margin="0,0,0,2" />
+          <ComboBox Width="170" ItemsSource="{Binding XAxisOptions}" SelectedIndex="{Binding XAxisIndex}" />
+        </StackPanel>
+        <StackPanel Margin="0,0,16,4" IsVisible="{Binding IsTimeSeries}">
+          <TextBlock Classes="label" Text="Ventana" Margin="0,0,0,2" />
+          <ComboBox Width="170" ItemsSource="{Binding WindowOptions}" SelectedIndex="{Binding WindowIndex}" />
+        </StackPanel>
+        <StackPanel Margin="0,0,16,4" VerticalAlignment="Bottom">
+          <CheckBox Content="Referencia límite termodinámico" IsChecked="{Binding ShowReference}"
+                    IsVisible="{Binding HasReference}" />
+          <CheckBox Content="Curva de equilibrio (barrido en T)" IsChecked="{Binding ShowEquilibrium}"
+                    IsVisible="{Binding CanShowEquilibrium}" />
+          <CheckBox Content="Escala log en Y" IsChecked="{Binding LogY}" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" Spacing="6" Margin="0,0,0,4">
+          <ToggleButton Content="❄ Congelar" IsChecked="{Binding Frozen}" />
+          <Button Content="Limpiar historial" Command="{Binding ClearCommand}" />
+          <Button Content="Exportar CSV" Command="{Binding ExportCsvCommand}" CommandParameter="{Binding #Root}" />
+        </StackPanel>
+      </WrapPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="#121216" Padding="12,4">
+      <TextBlock Text="{Binding Readout}" FontFamily="monospace" FontSize="11" Foreground="{StaticResource SubtleFg}" />
+    </Border>
+    <ctl:PlotView x:Name="Plot" />
+  </DockPanel>
+</Window>

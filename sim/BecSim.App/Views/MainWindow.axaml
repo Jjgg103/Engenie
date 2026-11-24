@@ -1,0 +1,258 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:BecSim.ViewModels"
+        xmlns:ctl="using:BecSim.Controls"
+        xmlns:layers="using:BecSim.Layers"
+        x:Class="BecSim.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="BEC Simulator — Condensación de Bose–Einstein"
+        Width="1440" Height="900" MinWidth="1000" MinHeight="640"
+        Background="{StaticResource PanelBg}">
+
+  <DockPanel>
+    <!-- Barra superior: V-Plot (izquierda) y color de la escala (derecha) -->
+    <Border DockPanel.Dock="Top" Background="#121216">
+      <Grid ColumnDefinitions="*,Auto">
+      <Menu Grid.Column="0" Background="#121216">
+        <MenuItem Classes="vplot" Header="📈 V-Plot" Click="OnOpenVPlot"
+                  ToolTip.Tip="Abrir una ventana de gráficas en tiempo real (temperatura por defecto)" />
+        <MenuItem Header="_Simulación">
+          <MenuItem Header="Iniciar / Pausar" Command="{Binding PlayPauseCommand}" />
+          <MenuItem Header="Reiniciar estado" Command="{Binding ResetCommand}" />
+          <MenuItem Header="Iniciar rampa de temperatura" Command="{Binding StartRampCommand}" />
+          <MenuItem Header="Limpiar historial" Command="{Binding ClearHistoryCommand}" />
+          <Separator />
+          <MenuItem Header="Salir" Click="OnExit" />
+        </MenuItem>
+        <MenuItem Header="_Vista">
+          <MenuItem Header="Ocupación de estados" Click="OnViewStates" />
+          <MenuItem Header="Densidad espacial" Click="OnViewSpatial" />
+          <MenuItem Header="Momentos / tiempo de vuelo" Click="OnViewMomentum" />
+          <Separator />
+          <MenuItem Header="Capa 2D" Click="OnLayer2D" />
+          <MenuItem Header="Capa 3D" Click="OnLayer3D" />
+        </MenuItem>
+        <MenuItem Header="_Ayuda">
+          <MenuItem Header="Acerca del modelo" Click="OnAbout" />
+        </MenuItem>
+      </Menu>
+        <Button Grid.Column="1" Margin="0,3,8,3" Padding="10,4" Background="#22222A"
+                ToolTip.Tip="Elegir el color de la escala de las capas 2D y 3D">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="🎨 Color" VerticalAlignment="Center" />
+            <Border Width="72" Height="12" CornerRadius="3" Background="{Binding ScaleBrush}"
+                    BorderBrush="#55FFFFFF" BorderThickness="1" VerticalAlignment="Center" />
+          </StackPanel>
+          <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedRight">
+              <StackPanel Width="330" Spacing="10">
+                <TextBlock Classes="header" Text="Color de la escala" Margin="0" />
+                <Border Height="18" CornerRadius="3" Background="{Binding ScaleBrush}"
+                        BorderBrush="#55FFFFFF" BorderThickness="1" />
+                <TextBlock Classes="help" Text="Colores rápidos" Margin="0" />
+                <ItemsControl ItemsSource="{Binding PresetColors}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:MainViewModel+PresetColor">
+                      <Button Width="24" Height="24" Margin="0,0,4,4" Padding="0" CornerRadius="12"
+                              Background="{Binding Brush}" BorderBrush="#66FFFFFF" BorderThickness="1"
+                              ToolTip.Tip="{Binding Hex}"
+                              Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).SetPresetColorCommand}"
+                              CommandParameter="{Binding Hex}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Classes="help" Text="Cualquier color" Margin="0" />
+                <ColorView Color="{Binding ScaleColor}" IsAlphaEnabled="False" IsAlphaVisible="False"
+                           IsColorPaletteVisible="False" IsAccentColorsVisible="False" Height="300" />
+                <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Content="↺  Restablecer (rojo por defecto)" Command="{Binding ResetColorCommand}" />
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+      </Grid>
+    </Border>
+
+    <!-- Barra de estado -->
+    <Border DockPanel.Dock="Bottom" Background="#121216" Padding="10,4">
+      <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{StaticResource SubtleFg}" />
+    </Border>
+
+    <Grid ColumnDefinitions="360,4,*">
+      <!-- Panel izquierdo: controles -->
+      <ScrollViewer Grid.Column="0" Padding="12,12,14,12">
+        <StackPanel>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Ejecución" />
+              <Grid ColumnDefinitions="*,8,*">
+                <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Content="{Binding PlayLabel}" Command="{Binding PlayPauseCommand}"
+                        Background="{StaticResource AccentRed}" Foreground="White" />
+                <Button Grid.Column="2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Content="⟲  Reiniciar" Command="{Binding ResetCommand}" />
+              </Grid>
+              <TextBlock Classes="label" Text="Velocidad de simulación" />
+              <Slider Minimum="-1" Maximum="3.5" Value="{Binding SpeedLog}" />
+              <TextBlock Classes="help" Text="{Binding SpeedText}" Margin="0,0,0,0" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Temperatura" />
+              <Slider Minimum="0.01" Maximum="2.5" Value="{Binding TRatio}" IsEnabled="{Binding !RampActive}" />
+              <TextBlock Classes="help" Text="{Binding TemperatureText}" Margin="0" />
+              <TextBlock Classes="label" Text="Rampa de temperatura T(t) (duración en unidades de t)" />
+              <Grid ColumnDefinitions="*,6,*,6,*" RowDefinitions="Auto,Auto">
+                <TextBlock Grid.Column="0" Classes="help" Text="T₀/T_c" Margin="0,0,0,2" />
+                <TextBlock Grid.Column="2" Classes="help" Text="T₁/T_c" Margin="0,0,0,2" />
+                <TextBlock Grid.Column="4" Classes="help" Text="duración" Margin="0,0,0,2" />
+                <NumericUpDown Grid.Row="1" Grid.Column="0" Value="{Binding RampFrom}" Minimum="0.01" Maximum="5" Increment="0.1" FormatString="0.00" ShowButtonSpinner="False" />
+                <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding RampTo}" Minimum="0.01" Maximum="5" Increment="0.1" FormatString="0.00" ShowButtonSpinner="False" />
+                <NumericUpDown Grid.Row="1" Grid.Column="4" Value="{Binding RampDuration}" Minimum="0.1" Maximum="1000000" Increment="50" FormatString="0.#" ShowButtonSpinner="False" />
+              </Grid>
+              <Grid ColumnDefinitions="*,8,*" Margin="0,8,0,0">
+                <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Content="Iniciar rampa" Command="{Binding StartRampCommand}" />
+                <Button Grid.Column="2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Content="Detener rampa" Command="{Binding StopRampCommand}" IsEnabled="{Binding RampActive}" />
+              </Grid>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Sistema físico" />
+              <TextBlock Classes="label" Text="Geometría del espectro" />
+              <ComboBox ItemsSource="{Binding GeometryOptions}" SelectedIndex="{Binding GeometryIndex}" />
+              <TextBlock Classes="label" Text="Dimensión d" />
+              <ComboBox ItemsSource="{Binding DimOptions}" SelectedIndex="{Binding DimIndex}" />
+              <StackPanel IsVisible="{Binding IsTrap}">
+                <TextBlock Classes="label" Text="Anisotropía ω_x : ω_y : ω_z (enteros)" />
+                <Grid ColumnDefinitions="*,6,*,6,*">
+                  <NumericUpDown Grid.Column="0" Value="{Binding AnisoX}" Minimum="1" Maximum="8" Increment="1" FormatString="0" ShowButtonSpinner="False" />
+                  <NumericUpDown Grid.Column="2" Value="{Binding AnisoY}" Minimum="1" Maximum="8" Increment="1" FormatString="0" ShowButtonSpinner="False" />
+                  <NumericUpDown Grid.Column="4" Value="{Binding AnisoZ}" Minimum="1" Maximum="8" Increment="1" FormatString="0" ShowButtonSpinner="False"
+                                 IsEnabled="{Binding Is3D}" />
+                </Grid>
+              </StackPanel>
+              <TextBlock Classes="label" Text="Número de partículas N" />
+              <NumericUpDown Value="{Binding N}" Minimum="1" Maximum="10000000" Increment="500" FormatString="0" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Motor físico (C++)" />
+              <ComboBox ItemsSource="{Binding ModeOptions}" SelectedIndex="{Binding ModeIndex}" />
+              <TextBlock Classes="help" Text="{Binding ModeHelp}" />
+              <StackPanel IsVisible="{Binding IsHartreeFock}">
+                <TextBlock Classes="label" Text="{Binding ScatteringLabel}" />
+                <NumericUpDown Value="{Binding ScatteringLength}" Minimum="0" Maximum="1" Increment="0.001" FormatString="0.#####" />
+              </StackPanel>
+              <StackPanel IsVisible="{Binding UsesGamma}">
+                <TextBlock Classes="label" Text="Tasa de acoplamiento al baño Γ" />
+                <NumericUpDown Value="{Binding Gamma}" Minimum="0.001" Maximum="1000" Increment="0.1" FormatString="0.###" />
+              </StackPanel>
+              <CheckBox Content="Bosones (desmarcar: partículas distinguibles / MB)" IsChecked="{Binding Bosonic}"
+                        IsVisible="{Binding IsMetropolis}" Margin="0,6,0,0" />
+              <TextBlock Classes="label" Text="Tolerancia de truncamiento δ_tol (Λ = −ln δ)" />
+              <ComboBox ItemsSource="{Binding TolOptions}" SelectedIndex="{Binding TolIndex}" />
+              <TextBlock Classes="label" Text="Semilla aleatoria" />
+              <NumericUpDown Value="{Binding Seed}" Minimum="1" Maximum="999999999" Increment="1" FormatString="0" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Visualización" />
+              <TextBlock Classes="label" Text="Capa" />
+              <ComboBox ItemsSource="{Binding Layers}" SelectedItem="{Binding SelectedLayer}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="layers:IVisualizationLayer">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <TextBlock Classes="label" Text="Magnitud mostrada" />
+              <ComboBox ItemsSource="{Binding ViewOptions}" SelectedIndex="{Binding ViewIndex}" />
+              <CheckBox Content="Corte n_z = fundamental (en lugar de proyección)" IsChecked="{Binding Slice3D}"
+                        IsVisible="{Binding ShowSliceOption}" Margin="0,6,0,0" />
+              <StackPanel IsVisible="{Binding Is3DLayer}">
+                <TextBlock Classes="label" Text="Render 3D (sistemas d = 3)" IsVisible="{Binding Is3D}" />
+                <ComboBox ItemsSource="{Binding Render3DOptions}" SelectedIndex="{Binding Render3DIndex}"
+                          IsVisible="{Binding Is3D}" />
+                <TextBlock Classes="label" Text="Opacidad de la nube" IsVisible="{Binding Is3D}" />
+                <Slider Minimum="0.1" Maximum="4" Value="{Binding CloudOpacity}" IsVisible="{Binding Is3D}" />
+                <TextBlock Classes="label" Text="Resolución del volumen" IsVisible="{Binding Is3D}" />
+                <ComboBox ItemsSource="{Binding VolumeResOptions}" SelectedIndex="{Binding VolumeResIndex}"
+                          IsVisible="{Binding Is3D}" />
+                <TextBlock Classes="help" IsVisible="{Binding !Is3D}"
+                           Text="Sistema 2D: la capa 3D muestra la densidad como relieve (altura = color)." />
+                <TextBlock Classes="label" Text="Altura del relieve" IsVisible="{Binding !Is3D}" />
+                <Slider Minimum="0.2" Maximum="2.5" Value="{Binding HeightScale}" IsVisible="{Binding !Is3D}" />
+                <CheckBox Content="Render por GPU (OpenGL)" IsChecked="{Binding UseGpu}" Margin="0,6,0,0" />
+                <TextBlock Classes="help" Text="{Binding GpuStatus}" Margin="0,0,0,0" />
+                <Grid ColumnDefinitions="*,8,Auto" Margin="0,6,0,0">
+                  <CheckBox Grid.Column="0" Content="Rotación automática" IsChecked="{Binding AutoRotate}" />
+                  <Button Grid.Column="2" Content="Restablecer cámara" Command="{Binding ResetCameraCommand}" />
+                </Grid>
+              </StackPanel>
+              <CheckBox Content="Escala logarítmica" IsChecked="{Binding LogScale}" Margin="0,6,0,0" />
+              <TextBlock Classes="label" Text="Rango dinámico (décadas)" IsVisible="{Binding LogScale}" />
+              <Slider Minimum="1" Maximum="10" Value="{Binding Decades}" IsVisible="{Binding LogScale}" />
+              <TextBlock Classes="label" Text="Zoom" />
+              <Slider Minimum="0.3" Maximum="6" Value="{Binding Zoom}" />
+              <CheckBox Content="Fijar escala de color" IsChecked="{Binding LockScale}" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Observables en vivo" />
+              <ItemsControl ItemsSource="{Binding Readouts}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ReadoutItem">
+                    <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                      <TextBlock Text="{Binding Name}" FontSize="12" Foreground="{StaticResource SubtleFg}" />
+                      <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" FontFamily="monospace" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Análisis de T_c (N finito)" />
+              <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      Content="Calcular estimadores T_c⁽¹⁻⁴⁾" Command="{Binding EstimateTcCommand}"
+                      IsEnabled="{Binding !EstimatingTc}" />
+              <TextBlock Text="{Binding TcEstimates}" FontFamily="monospace" FontSize="11" Margin="0,8,0,0"
+                         TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+
+        </StackPanel>
+      </ScrollViewer>
+
+      <GridSplitter Grid.Column="1" Background="#0E0E12" ResizeDirection="Columns" />
+
+      <!-- Panel derecho: capa activa (2D o 3D) -->
+      <Grid Grid.Column="2">
+        <ctl:HeatmapView x:Name="Heatmap" ClipToBounds="True" IsVisible="{Binding Is2DLayer}" />
+        <Grid IsVisible="{Binding Is3DLayer}">
+          <ctl:VolumeView x:Name="Volume" ClipToBounds="True" ShowOverlay="False" />
+          <ctl:GlVolumeView x:Name="GlVolume" Margin="20,54,104,34" IsVisible="{Binding UseGpu}" />
+          <ctl:VolumeView x:Name="VolumeOverlay" ClipToBounds="True" ShowChrome="False" ShowImage="False" />
+        </Grid>
+      </Grid>
+    </Grid>
+  </DockPanel>
+</Window>

@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <RootNamespace>BecSim</RootNamespace>
+    <AssemblyName>BecSim</AssemblyName>
+
+    <!-- Motor C++ (proyecto CMake/CLion en ../../engine) -->
+    <EngineDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../engine'))</EngineDir>
+    <EngineBuildDir>$(EngineDir)/build</EngineBuildDir>
+    <CMakeExe Condition="'$(CMakeExe)' == ''">cmake</CMakeExe>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.11" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.11" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.11" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.11" />
+    <PackageReference Include="Avalonia.Controls.ColorPicker" Version="11.3.11" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+  </ItemGroup>
+
+  <!-- Compila el motor nativo antes de compilar C# (desactivar con -p:SkipNativeBuild=true) -->
+  <Target Name="BuildNativeEngine" BeforeTargets="BeforeBuild" Condition="'$(SkipNativeBuild)' != 'true'">
+    <Exec Command="&quot;$(CMakeExe)&quot; -S &quot;$(EngineDir)&quot; -B &quot;$(EngineBuildDir)&quot; -DCMAKE_BUILD_TYPE=Release"
+          Condition="!Exists('$(EngineBuildDir)/CMakeCache.txt')" ContinueOnError="true" />
+    <Exec Command="&quot;$(CMakeExe)&quot; --build &quot;$(EngineBuildDir)&quot; --config Release --target becengine -j 8"
+          ContinueOnError="true" />
+  </Target>
+
+  <!-- Copia la biblioteca compartida junto al ejecutable -->
+  <Target Name="CopyNativeEngine" AfterTargets="Build">
+    <ItemGroup>
+      <NativeEngineLib Include="$(EngineBuildDir)/libbecengine.so;$(EngineBuildDir)/libbecengine.dylib;$(EngineBuildDir)/becengine.dll;$(EngineBuildDir)/Release/becengine.dll" />
+      <NativeEngineLibExisting Include="@(NativeEngineLib)" Condition="Exists('%(FullPath)')" />
+    </ItemGroup>
+    <Copy SourceFiles="@(NativeEngineLibExisting)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Warning Text="No se encontró la biblioteca nativa becengine en $(EngineBuildDir). Compile el motor con CMake." Condition="'@(NativeEngineLibExisting)' == ''" />
+  </Target>
+
+</Project>

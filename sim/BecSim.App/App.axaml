@@ -1,0 +1,51 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="BecSim.App"
+             RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <SolidColorBrush x:Key="AccentRed">#E0352B</SolidColorBrush>
+    <SolidColorBrush x:Key="PanelBg">#17171C</SolidColorBrush>
+    <SolidColorBrush x:Key="SectionBg">#1E1E25</SolidColorBrush>
+    <SolidColorBrush x:Key="SubtleFg">#9A9AA4</SolidColorBrush>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml" />
+    <Style Selector="Border.section">
+      <Setter Property="Background" Value="{StaticResource SectionBg}" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="12,10" />
+      <Setter Property="Margin" Value="0,0,0,10" />
+    </Style>
+    <Style Selector="TextBlock.header">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="Foreground" Value="#FF6A5C" />
+      <Setter Property="Margin" Value="0,0,0,8" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{StaticResource SubtleFg}" />
+      <Setter Property="Margin" Value="0,6,0,2" />
+    </Style>
+    <Style Selector="TextBlock.help">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Foreground" Value="{StaticResource SubtleFg}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="Margin" Value="0,6,0,0" />
+    </Style>
+    <Style Selector="ComboBox, NumericUpDown">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="MenuItem.vplot">
+      <Setter Property="Background" Value="{StaticResource AccentRed}" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="Margin" Value="4,3,10,3" />
+      <Setter Property="CornerRadius" Value="4" />
+    </Style>
+    <Style Selector="MenuItem.vplot:pointerover /template/ Border#PART_LayoutRoot">
+      <Setter Property="Background" Value="#FF5244" />
+    </Style>
+  </Application.Styles>
+</Application>
