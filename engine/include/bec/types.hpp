@@ -20,7 +20,9 @@ enum class Mode : int {
     Metropolis        = 3,  // §5  Monte Carlo de Metropolis canónico (estimulación bosónica)
     MasterEquation    = 4,  // §6  ecuación maestra cuántica con baño (dinámica temporal)
     Gillespie         = 5,  // §6  versión estocástica (Gillespie) sobre enteros n_j
-    HartreeFock       = 6   // §10 interacción débil (Hartree–Fock autoconsistente)
+    HartreeFock       = 6,  // §10 interacción débil (Hartree–Fock; en 2D, modelo BKT de densidad local)
+    ClassicalField    = 7,  // §10 Monte Carlo de campo clásico (Metropolis + Wolff, corrección UV)
+    GrossPitaevskii   = 8   // §10 dinámica de Gross–Pitaevskii estocástica (SGPE, γ = 0: GPE pura)
 };
 
 struct SystemConfig {

@@ -1,4 +1,5 @@
 #include "bec/simulation.hpp"
+#include "bec/special_functions.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -41,6 +42,12 @@ const ObservableInfo kObs[BEC_OBS_COUNT] = {
     {"sum_check",  "Σ⟨n_j⟩ − N (V1)",                      "partículas"},
     {"chi_mb0",    "χ_MB del fundamental",                 ""},
     {"levels",     "Niveles activos",                      ""},
+    {"ns_frac",    "Fracción superfluida n_s/n",           ""},
+    {"n_k0",       "Ocupación del modo k = 0",             "partículas"},
+    {"psd",        "Densidad en el espacio de fases n·λ^d (máx.)", ""},
+    {"psd_c",      "n·λ^d crítica (2D: ln(380/g̃))",        ""},
+    {"tau_bkt",    "τ_BKT (Prokof'ev–Svistunov)",          "ε/k_B"},
+    {"vortices",   "Vórtices (plaquetas con circulación)", ""},
 };
 
 constexpr double kForget = 0.995;  // ventana ≈ 200 muestras para estimadores móviles
@@ -61,7 +68,9 @@ bool Simulation::setParams(const BecParams& pin) {
     BecParams p = pin;
     p.dim = (p.dim == 3) ? 3 : 2;
     p.geometry = std::clamp(p.geometry, 0, 2);
-    p.mode = std::clamp(p.mode, 0, 6);
+    p.mode = std::clamp(p.mode, 0, 8);
+    if (!(p.damping >= 0)) p.damping = 0;
+    p.damping = std::min(p.damping, 10.0);
     if (!(p.a_s >= 0)) p.a_s = 0;
     p.aniso_x = std::clamp(p.aniso_x, 1, 8);
     p.aniso_y = std::clamp(p.aniso_y, 1, 8);
@@ -73,7 +82,7 @@ bool Simulation::setParams(const BecParams& pin) {
     const bool structural = !sp_ || p.geometry != p_.geometry || p.dim != p_.dim ||
                             p.aniso_x != p_.aniso_x || p.aniso_y != p_.aniso_y || p.aniso_z != p_.aniso_z ||
                             p.mode != p_.mode || p.N != p_.N || p.tol != p_.tol || p.seed != p_.seed ||
-                            (p.mode == int(Mode::HartreeFock) && p.a_s != p_.a_s);
+                            (p.mode >= int(Mode::HartreeFock) && p.a_s != p_.a_s);
     p_ = p;
     mc_.setBosonic(p_.bosonic != 0);
     if (structural) { reset(); return true; }
@@ -82,8 +91,46 @@ bool Simulation::setParams(const BecParams& pin) {
 }
 
 void Simulation::setTemperature(double tau) {
+    const double old = p_.tau;
     p_.tau = std::max(1e-6, tau);
     mc_.setTau(p_.tau);
+    if (fieldMode() && cf_.ready() && p_.tau != old) {
+        // anticipación: μ se desplaza lo que predice el modelo de equilibrio (BKT en 2D, Hartree–Fock en
+        // 3D); la realimentación sólo corrige el resto. Sin esto, un enfriamiento brusco a μ fijo vacía
+        // la trampa y la realimentación (lenta para ser estable) tarda cientos de pasos en recuperar N.
+        const double m0 = modelMu(old), m1 = modelMu(p_.tau);
+        cf_.setTau(p_.tau);
+        if (std::isfinite(m0) && std::isfinite(m1)) cf_.setMu(cf_.mu() + (m1 - m0));
+    }
+}
+
+double Simulation::modelMu(double tau) {
+    if (eos_) {
+        return sp_->geometry() == Geometry::Harmonic ? solveBKTTrap(*eos_, p_.N, tau).st.mu
+                                                     : solveBKTBox(*eos_, p_.N, tau, sp_->eps0()).st.mu;
+    }
+    const double g = hfCoupling(sp_->config(), p_.a_s);
+    if (sp_->geometry() == Geometry::Harmonic) return trapMuTable(tau, g);
+    sp_->ensure(Lambda_ * tau * 1.1);
+    return solveHartreeFockBox(*sp_, p_.N, tau, Lambda_, g).mu;
+}
+
+double Simulation::trapMuTable(double tau, double g) {
+    // μ(τ) de Hartree–Fock en la trampa 3D (~15 ms por punto): tabla en τ/τ_c ∈ [0.05, 3], interpolada
+    if (muTab_.empty()) {
+        const int K = 60;
+        muTab_.resize(K);
+        for (int k = 0; k < K; ++k) {
+            const double r = 0.05 * std::pow(60.0, double(k) / (K - 1));
+            muTab_[size_t(k)] = solveHartreeFockTrap(3, p_.N, r * tauIdeal_, g).mu;
+        }
+    }
+    const int K = int(muTab_.size());
+    const double r = std::clamp(tau / tauIdeal_, 0.05, 3.0);
+    const double p = std::log(r / 0.05) / std::log(60.0) * (K - 1);
+    const int k = std::min(K - 2, int(p));
+    const double f = p - k;
+    return muTab_[size_t(k)] * (1 - f) + muTab_[size_t(k + 1)] * f;
 }
 
 void Simulation::ensureSpectrum(double tau) { sp_->ensure(Lambda_ * tau * 1.1); }
@@ -96,8 +143,16 @@ void Simulation::reset() {
     cfg.dim = p_.dim;
     cfg.aniso[0] = p_.aniso_x; cfg.aniso[1] = p_.aniso_y; cfg.aniso[2] = p_.aniso_z;
     sp_ = std::make_unique<Spectrum>(cfg);
+    muTab_.clear();
     tl_ = thermoLimitInfo(cfg, p_.N);
     tauC_ = criticalTauFinite(*sp_, p_.N, Lambda_);
+    tauIdeal_ = tauC_;
+    eos_.reset();
+    if (p_.dim == 2 && p_.mode >= int(Mode::HartreeFock)) {
+        // 2D con interacción: la referencia de temperatura es τ_BKT (Prokof'ev–Svistunov)
+        eos_ = std::make_unique<BKTEquationOfState>(bktGtilde(cfg, p_.a_s));
+        tauC_ = bktCriticalTau(*eos_, cfg.geometry, p_.N);
+    }
     rng_.seed(p_.seed);
     time_ = 0;
     emaInit_ = false;
@@ -119,6 +174,8 @@ void Simulation::reset() {
         const double norm = sp_->moments(0.5 / tauC_, Lambda_).Z;  // misma normalización que la EM
         gil_.initialize(*sp_, canonicalN(), p_.tau, norm, rng_);
         gilTau_ = p_.tau;
+    } else if (fieldMode()) {
+        initField();
     }
     refreshDisplay();
     updateObservables();
@@ -143,31 +200,26 @@ void Simulation::updateEquilibrium(bool force) {
 void Simulation::computeHartreeFock() {
     const double g = hfCoupling(sp_->config(), p_.a_s);
     const double tau = p_.tau;
+    if (sp_->dim() == 2 && eos_) {
+        // 2D: modelo BKT (Prokof'ev–Svistunov) en lugar de la rama condensada de Popov.
+        // N₀ ≡ N_s (superfluido); el perfil guarda n_s (n0) y la parte normal (nth).
+        if (sp_->geometry() == Geometry::Harmonic) {
+            bkt_ = solveBKTTrap(*eos_, p_.N, tau, &hfProf_);
+        } else {
+            bkt_ = solveBKTBox(*eos_, p_.N, tau, sp_->eps0());
+            hfProf_ = HFTrapProfile{};
+        }
+        hf_ = bkt_.st;
+        fitEffectiveOccupations(hf_.N0, hf_.Nex);
+        hfCol_.clear();
+        return;
+    }
     if (sp_->geometry() != Geometry::Harmonic) {
         hf_ = solveHartreeFockBox(*sp_, p_.N, tau, Lambda_, g, &hfF_);
         return;
     }
     hf_ = solveHartreeFockTrap(sp_->dim(), p_.N, tau, g, &hfProf_);
-    // Ocupaciones efectivas por nivel (vistas de estados y de momentos): f₀ = N₀ y los
-    // excitados con distribución de Bose ideal ajustada a N_ex de Hartree–Fock.
-    const double beta = 1.0 / tau;
-    const size_t L = std::max<size_t>(1, sp_->levelsBelow(beta, Lambda_));
-    const auto& D = sp_->delta();
-    const auto& G = sp_->degeneracy();
-    auto nex = [&](double a) {
-        double n = 0;
-        for (size_t l = 1; l < L; ++l) n += G[l] / std::expm1(a + beta * D[l]);
-        return n;
-    };
-    double lo = 1e-12, hi = 60.0;
-    if (nex(lo) <= hf_.Nex) hi = lo;
-    for (int i = 0; i < 200 && hi - lo > 1e-14 * hi; ++i) {
-        const double m = std::sqrt(lo * hi);
-        if (nex(m) > hf_.Nex) lo = m; else hi = m;
-    }
-    hfF_.assign(sp_->numLevels(), 0.0);
-    hfF_[0] = hf_.N0;
-    for (size_t l = 1; l < L; ++l) hfF_[l] = 1.0 / std::expm1(hi + beta * D[l]);
+    fitEffectiveOccupations(hf_.N0, hf_.Nex);
     // tabla de densidad de columna (3D): col(ρ) = ∫ n(√(ρ² + w²)) dw  (coordenadas escaladas)
     hfCol_.clear();
     if (sp_->dim() == 3 && !hfProf_.n0.empty()) {
@@ -186,6 +238,30 @@ void Simulation::computeHartreeFock() {
             hfCol_[size_t(k)] = 2.0 * c * dw;
         }
     }
+}
+
+void Simulation::fitEffectiveOccupations(double N0, double Nex) {
+    // Ocupaciones efectivas por nivel (vistas de estados y de momentos): f₀ = N₀ y los
+    // excitados con distribución de Bose ideal ajustada a N_ex del modelo con interacción.
+    const double tau = p_.tau;
+    const double beta = 1.0 / tau;
+    const size_t L = std::max<size_t>(1, sp_->levelsBelow(beta, Lambda_));
+    const auto& D = sp_->delta();
+    const auto& G = sp_->degeneracy();
+    auto nex = [&](double a) {
+        double n = 0;
+        for (size_t l = 1; l < L; ++l) n += G[l] / std::expm1(a + beta * D[l]);
+        return n;
+    };
+    double lo = 1e-12, hi = 60.0;
+    if (nex(lo) <= Nex) hi = lo;
+    for (int i = 0; i < 200 && hi - lo > 1e-14 * hi; ++i) {
+        const double m = std::sqrt(lo * hi);
+        if (nex(m) > Nex) lo = m; else hi = m;
+    }
+    hfF_.assign(sp_->numLevels(), 0.0);
+    hfF_[0] = N0;
+    for (size_t l = 1; l < L; ++l) hfF_[l] = 1.0 / std::expm1(hi + beta * D[l]);
 }
 
 double Simulation::hfDensity(double u) const {
@@ -251,6 +327,21 @@ void Simulation::step(double dt, long long budget) {
         case Mode::HartreeFock:
             time_ += dt;
             break;
+        case Mode::ClassicalField: {
+            cfCarry_ += std::max(0.0, dt);
+            long long sw = (long long)std::floor(cfCarry_);
+            cfCarry_ -= double(sw);
+            if (budget > 0) {
+                const long long cap = std::max<long long>(1, budget / (long long)cf_.sites());
+                if (sw > cap) { sw = cap; cfCarry_ = 0; }   // sin acumular retraso
+            }
+            for (long long k = 0; k < sw; ++k) cf_.sweep(rng_);
+            time_ += double(sw);
+            break;
+        }
+        case Mode::GrossPitaevskii:
+            time_ += cf_.evolve(dt, p_.damping, budget, rng_);
+            break;
     }
     refreshDisplay();
     updateObservables();
@@ -279,6 +370,8 @@ void Simulation::refreshDisplay() {
             break;
         }
         case Mode::HartreeFock: fDisplay_ = hfF_; break;
+        case Mode::ClassicalField:
+        case Mode::GrossPitaevskii: refreshFieldDisplay(); break;
     }
     if (fDisplay_.size() > G.size()) fDisplay_.resize(G.size());
 }
@@ -411,8 +504,37 @@ void Simulation::updateObservables() {
             o[BEC_OBS_P] = hf_.P;
             setThermo(hf_.S, hf_.F, hf_.Cv);
             o[BEC_OBS_SUM_CHECK] = hf_.N0 + hf_.Nex - N;
+            if (eos_) {
+                o[BEC_OBS_NS_FRAC] = bkt_.Ns / N;
+                o[BEC_OBS_PSD] = bkt_.D0;
+            }
             break;
         }
+        case Mode::ClassicalField:
+        case Mode::GrossPitaevskii: {
+            // N₀: en la caja periódica, la ocupación del modo k = 0 (condensado de Penrose–Onsager de un
+            // sistema invariante por traslación); en la trampa y la caja dura, el cuasi-condensado
+            // Σ √(2⟨n⟩² − ⟨n²⟩) del promedio móvil del campo.
+            const auto& m = cf_.measures();
+            const double n0 = box && sp_->isPeriodic() ? m.Nk0 : m.Nqc;
+            setCommon(n0, m.E + N * e0);
+            o[BEC_OBS_NEX] = m.Ntot - n0;
+            setMu(cf_.mu());   // GPE pura (γ = 0): el μ del estado inicial de equilibrio
+            o[BEC_OBS_NS_FRAC] = m.nsFrac;
+            o[BEC_OBS_NK0] = m.Nk0;
+            o[BEC_OBS_PSD] = m.psdMax;
+            o[BEC_OBS_VORTICES] = m.vortices;
+            if (mode_ == Mode::ClassicalField) o[BEC_OBS_ACCEPTANCE] = m.acceptance;
+            o[BEC_OBS_SUM_CHECK] = m.Ntot - N;
+            if (box) o[BEC_OBS_P] = kNaN;
+            break;
+        }
+    }
+    if (eos_) {
+        o[BEC_OBS_PSD_C] = eos_->Dc();
+        o[BEC_OBS_TAU_BKT] = tauC_;
+    } else if (fieldMode()) {
+        o[BEC_OBS_PSD_C] = zeta(1.5);
     }
 }
 
@@ -436,6 +558,7 @@ void finishInfo(const float* buf, int n, BecImageInfo& info) {
 int Simulation::render(int view, int slice3d, double zoom, float* buffer, int capacity, BecImageInfo& info) {
     info = BecImageInfo{};
     zoom = std::clamp(zoom, 0.1, 20.0);
+    if (fieldMode() && cf_.ready()) return renderField(view, slice3d, zoom, buffer, capacity, info);
     const bool trap = sp_->geometry() == Geometry::Harmonic;
     switch (view) {
         case 1: return trap ? renderTrapContinuous(false, zoom, buffer, capacity, info)
@@ -690,6 +813,7 @@ int Simulation::renderVolume(int view, double zoom, int maxRes, float* buf, int 
         finishVolume(buf, size_t(n), info);
         return n;
     }
+    if (fieldMode() && cf_.ready()) return volumeField(view, zoom, maxRes, buf, cap, info);
     const bool trap = sp.geometry() == Geometry::Harmonic;
     switch (view) {
         case 1: return trap ? volumeTrap(false, zoom, maxRes, buf, cap, info) : volumeBox(maxRes, buf, cap, info);
@@ -926,12 +1050,13 @@ void equilibriumSweep(const BecParams& p, double tauMin, double tauMax, int n, d
     BecParams q = p;
     // Referencia de equilibrio: la ecuación maestra relaja a Bose–Einstein gran canónico;
     // los modos canónicos (y Metropolis con N moderado) se comparan con la recursión exacta.
-    // Gillespie conserva N (estado estacionario canónico); Hartree–Fock se barre a sí mismo.
+    // Gillespie conserva N (estado estacionario canónico); Hartree–Fock se barre a sí mismo y es
+    // la referencia de los modos de campo (en 2D, el modelo BKT de densidad local).
     const bool stochasticCanonical = p.mode == int(Mode::Metropolis) || p.mode == int(Mode::Gillespie);
     const bool canonical = p.N <= 20000 &&
         (p.mode == int(Mode::Canonical) || p.mode == int(Mode::CanonicalSampling) ||
          (stochasticCanonical && p.N <= 3000));
-    q.mode = p.mode == int(Mode::HartreeFock) ? int(Mode::HartreeFock)
+    q.mode = p.mode >= int(Mode::HartreeFock) ? int(Mode::HartreeFock)
            : canonical ? int(Mode::Canonical) : int(Mode::GrandCanonical);
     q.tau = tauMin;
     Simulation sim(q);
@@ -942,6 +1067,230 @@ void equilibriumSweep(const BecParams& p, double tauMin, double tauMax, int n, d
         const auto& o = sim.observables();
         std::copy(o.begin(), o.end(), out + size_t(i) * BEC_OBS_COUNT);
     }
+}
+
+// ───────────────────────────── Modos de campo clásico (7) y SGPE (8) ─────────────────────────────
+
+void Simulation::initField() {
+    const Spectrum& sp = *sp_;
+    const bool trap = sp.geometry() == Geometry::Harmonic;
+    ClassicalFieldSetup s;
+    s.geometry = sp.geometry();
+    s.dim = sp.dim();
+    for (int i = 0; i < 3; ++i) s.omega[i] = sp.omegaRatio(i);
+    s.N = p_.N;
+    s.g = hfCoupling(sp.config(), p_.a_s);
+    s.hbar2m = trap ? 1.0 : 1.0 / (2.0 * kPi * kPi);
+    s.tauRef = tauIdeal_;
+    s.muGuess = trap ? thomasFermiMu(s.dim, p_.N, s.g) : s.g * p_.N;
+    s.maxM = s.dim == 3 ? 64 : 256;
+    cf_.initialize(s, p_.tau, rng_);
+    // potencial químico inicial: Thomas–Fermi por debajo de T_c, gas ideal por encima
+    cf_.setMu(p_.tau < tauC_ ? s.muGuess : std::min(gc_.mu, 0.0));
+    cf_.seed(rng_);
+    cfCarry_ = 0;
+    if (mode_ == Mode::GrossPitaevskii) {
+        // la dinámica parte de un estado de equilibrio a la temperatura actual
+        const long long sweeps = std::clamp<long long>(8000000LL / (long long)cf_.sites(), 30, 300);
+        for (long long k = 0; k < sweeps; ++k) cf_.sweep(rng_);
+    }
+    if (cf_.geometry() == Geometry::BoxPeriodic) {
+        const double h = cf_.M() / 2;
+        sp_->ensure(sp.deltaOfS(long(cf_.dim() * h * h)) + 1.0);
+    }
+}
+
+double Simulation::fieldDensity(size_t i) const {
+    const double a = cf_.spacing();
+    return std::max(0.0, std::norm(cf_.psi()[i]) + cf_.nUV(i)) / std::pow(a, cf_.dim());
+}
+
+void Simulation::refreshFieldDisplay() {
+    cf_.measureFull();
+    const auto& G = sp_->degeneracy();
+    if (cf_.geometry() != Geometry::BoxPeriodic) {
+        fDisplay_.assign(1, cf_.measures().Nqc);
+        return;
+    }
+    // caja periódica: los modos de la red son los estados de una partícula (k = 2π n/L)
+    cf_.momentumOccupation(cfOcc_);
+    const int M = cf_.M(), d = cf_.dim(), Mz = d == 3 ? M : 1;
+    fDisplay_.assign(sp_->numLevels(), 0.0);
+    auto sgn = [M](int c) { return c < M / 2 ? c : c - M; };
+    for (int z = 0; z < Mz; ++z)
+        for (int y = 0; y < M; ++y)
+            for (int x = 0; x < M; ++x) {
+                const int nx = sgn(x), ny = sgn(y), nz = sgn(z);
+                if (nx == -M / 2 || ny == -M / 2 || (d == 3 && nz == -M / 2)) continue;   // Nyquist
+                const long s = long(nx) * nx + long(ny) * ny + (d == 3 ? long(nz) * nz : 0);
+                const int l = sp_->levelOfS(s);
+                if (l >= 0) fDisplay_[size_t(l)] += cfOcc_[(size_t(z) * M + y) * M + x];
+            }
+    for (size_t l = 0; l < fDisplay_.size() && l < G.size(); ++l) fDisplay_[l] /= G[l];
+}
+
+int Simulation::renderField(int view, int slice3d, double zoom, float* buf, int cap, BecImageInfo& info) {
+    const int M = cf_.M(), d = cf_.dim();
+    const double a = cf_.spacing();
+    const bool trap = cf_.geometry() == Geometry::Harmonic;
+    const bool pbc = cf_.geometry() == Geometry::BoxPeriodic;
+    auto at = [M](int x, int y, int z) { return (size_t(z) * M + size_t(y)) * M + size_t(x); };
+    info.projected = (d == 3 && !slice3d) ? 1 : 0;
+
+    if (view == 0 && pbc) {
+        // estados (n_x, n_y): |ψ_k|²/n_sitios en la ventana de la red de estados
+        int lo[3], hi[3];
+        for (int i = 0; i < 3; ++i) {
+            latticeRange(i, zoom, lo[i], hi[i]);
+            lo[i] = std::max(lo[i], -M / 2 + 1); hi[i] = std::min(hi[i], M / 2 - 1);
+        }
+        const int W = hi[0] - lo[0] + 1, H = hi[1] - lo[1] + 1;
+        info.width = W; info.height = H; info.kind = 0;
+        info.xmin = lo[0] - 0.5; info.xmax = hi[0] + 0.5;
+        info.ymin = lo[1] - 0.5; info.ymax = hi[1] + 0.5;
+        if (W * H > cap || !buf) return W * H;
+        cf_.momentumOccupation(cfOcc_);
+        auto w = [M](int n) { return (n % M + M) % M; };
+        for (int iy = 0; iy < H; ++iy)
+            for (int ix = 0; ix < W; ++ix) {
+                double v = 0;
+                const int x = w(lo[0] + ix), y = w(lo[1] + iy);
+                if (d == 2) v = cfOcc_[at(x, y, 0)];
+                else if (slice3d) v = cfOcc_[at(x, y, 0)];
+                else for (int nz = lo[2]; nz <= hi[2]; ++nz) v += cfOcc_[at(x, y, w(nz))];
+                buf[(H - 1 - iy) * W + ix] = float(v);
+            }
+        finishInfo(buf, W * H, info);
+        return W * H;
+    }
+
+    if (view == 2) {
+        // momentos: |ψ_k|²/n_sitios con k = 0 en el centro, k = 2π m/(M a)
+        const int W = std::clamp(int(std::lround(M / zoom)), 8, M);
+        const int off = (M - W) / 2;
+        const double dk = 2.0 * kPi / (M * a);
+        info.width = W; info.height = W; info.kind = trap ? 3 : 1;
+        info.xmin = info.ymin = (off - M / 2 - 0.5) * dk;
+        info.xmax = info.ymax = info.xmin + W * dk;
+        if (W * W > cap || !buf) return W * W;
+        cf_.momentumOccupation(cfOcc_);
+        auto src = [M](int j) { return (j + M / 2) % M; };   // índice desplazado → índice FFT
+        for (int iy = 0; iy < W; ++iy)
+            for (int ix = 0; ix < W; ++ix) {
+                const int x = src(off + ix), y = src(off + iy);
+                double v = 0;
+                if (d == 2 || slice3d) v = cfOcc_[at(x, y, 0)];
+                else for (int z = 0; z < M; ++z) v += cfOcc_[at(x, y, z)];
+                buf[(W - 1 - iy) * W + ix] = float(v);
+            }
+        finishInfo(buf, W * W, info);
+        return W * W;
+    }
+
+    // densidad espacial (view 1) o fase (view 0 fuera de la caja periódica)
+    const bool phase = view == 0;
+    const int lo = cf_.firstActive(), hi = cf_.lastActive(), Wf = hi - lo + 1;
+    const int W = std::clamp(int(std::lround(Wf / zoom)), 8, Wf);
+    const int off = lo + (Wf - W) / 2;
+    info.width = W; info.height = W; info.kind = phase ? 4 : 2;
+    if (phase) info.projected = 0;
+    info.xmin = info.ymin = cf_.origin() + (off - 0.5) * a;
+    info.xmax = info.ymax = info.xmin + W * a;
+    if (W * W > cap || !buf) return W * W;
+    const int zc = d == 3 ? (lo + hi) / 2 : 0;
+    // fase: sólo donde la densidad media supera el 2 % del máximo (fuera, la fase es ruido térmico)
+    double rmax = 0;
+    if (phase)
+        for (int y = off; y < off + W; ++y)
+            for (int x = off; x < off + W; ++x) rmax = std::max(rmax, cf_.meanDensity(at(x, y, zc)));
+    for (int iy = 0; iy < W; ++iy)
+        for (int ix = 0; ix < W; ++ix) {
+            const int x = off + ix, y = off + iy;
+            double v = 0;
+            if (phase) {
+                const size_t i = at(x, y, zc);
+                v = cf_.meanDensity(i) > 0.02 * rmax ? std::arg(cf_.psi()[i]) + kPi : 0.0;
+            }
+            else if (d == 2 || slice3d) v = fieldDensity(at(x, y, zc));
+            else for (int z = lo; z <= hi; ++z) v += fieldDensity(at(x, y, z)) * a;
+            buf[(W - 1 - iy) * W + ix] = float(v);
+        }
+    finishInfo(buf, W * W, info);
+    if (phase) { info.vmin = 0; info.vmax = 2.0 * kPi; }
+    return W * W;
+}
+
+int Simulation::volumeField(int view, double zoom, int maxRes, float* buf, int cap, BecVolumeInfo& info) {
+    const int M = cf_.M();
+    const double a = cf_.spacing();
+    const bool trap = cf_.geometry() == Geometry::Harmonic;
+    const bool pbc = cf_.geometry() == Geometry::BoxPeriodic;
+    auto at = [M](int x, int y, int z) { return (size_t(z) * M + size_t(y)) * M + size_t(x); };
+
+    if (view == 0 && pbc) {
+        int lo[3], hi[3], n[3];
+        for (int i = 0; i < 3; ++i) {
+            latticeRange(i, zoom, lo[i], hi[i]);
+            lo[i] = std::max(lo[i], -M / 2 + 1); hi[i] = std::min(hi[i], M / 2 - 1);
+            if (hi[i] - lo[i] + 1 > maxRes) { const int R = (maxRes - 1) / 2; lo[i] = -R; hi[i] = R; }
+            n[i] = hi[i] - lo[i] + 1;
+        }
+        info.nx = n[0]; info.ny = n[1]; info.nz = n[2]; info.kind = 0;
+        info.xmin = lo[0] - 0.5; info.xmax = hi[0] + 0.5;
+        info.ymin = lo[1] - 0.5; info.ymax = hi[1] + 0.5;
+        info.zmin = lo[2] - 0.5; info.zmax = hi[2] + 0.5;
+        const size_t total = size_t(n[0]) * n[1] * n[2];
+        if (total > size_t(cap) || !buf) return int(total);
+        cf_.momentumOccupation(cfOcc_);
+        auto w = [M](int q) { return (q % M + M) % M; };
+        for (int iz = 0; iz < n[2]; ++iz)
+            for (int iy = 0; iy < n[1]; ++iy)
+                for (int ix = 0; ix < n[0]; ++ix)
+                    buf[(size_t(iz) * n[1] + iy) * n[0] + ix] =
+                        float(cfOcc_[at(w(lo[0] + ix), w(lo[1] + iy), w(lo[2] + iz))]);
+        finishVolume(buf, total, info);
+        return int(total);
+    }
+
+    const bool mom = view == 2;
+    int lo, Wf;
+    if (mom) { lo = 0; Wf = M; }
+    else { lo = cf_.firstActive(); Wf = cf_.lastActive() - lo + 1; }
+    const int W = std::clamp(int(std::lround(Wf / zoom)), 8, Wf);
+    const int off = lo + (Wf - W) / 2;
+    const int R = std::min(W, maxRes);
+    info.nx = info.ny = info.nz = R;
+    info.kind = mom ? (trap ? 3 : 1) : 2;
+    double x0, span;
+    if (mom) { const double dk = 2.0 * kPi / (M * a); x0 = (off - M / 2 - 0.5) * dk; span = W * dk; }
+    else { x0 = cf_.origin() + (off - 0.5) * a; span = W * a; }
+    info.xmin = info.ymin = info.zmin = x0;
+    info.xmax = info.ymax = info.zmax = x0 + span;
+    const size_t total = size_t(R) * R * R;
+    if (total > size_t(cap) || !buf) return int(total);
+    if (mom) cf_.momentumOccupation(cfOcc_);
+    auto src = [&](int j) { return mom ? (off + j + M / 2) % M : off + j; };
+    // promedio por bloques de W/R celdas por eje
+    for (int iz = 0; iz < R; ++iz) {
+        const int z0 = iz * W / R, z1 = std::max(z0 + 1, (iz + 1) * W / R);
+        for (int iy = 0; iy < R; ++iy) {
+            const int y0 = iy * W / R, y1 = std::max(y0 + 1, (iy + 1) * W / R);
+            for (int ix = 0; ix < R; ++ix) {
+                const int xa = ix * W / R, xb = std::max(xa + 1, (ix + 1) * W / R);
+                double v = 0;
+                int cnt = 0;
+                for (int z = z0; z < z1; ++z)
+                    for (int y = y0; y < y1; ++y)
+                        for (int x = xa; x < xb; ++x, ++cnt) {
+                            const size_t i = at(src(x), src(y), src(z));
+                            v += mom ? cfOcc_[i] : fieldDensity(i);
+                        }
+                buf[(size_t(iz) * R + iy) * R + ix] = float(v / std::max(1, cnt));
+            }
+        }
+    }
+    finishVolume(buf, total, info);
+    return int(total);
 }
 
 } // namespace bec

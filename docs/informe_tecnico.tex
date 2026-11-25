@@ -50,11 +50,12 @@ partícula en una caja periódica, en una caja de paredes duras y en una trampa 
 tres dimensiones; los ensambles gran canónico y canónico exacto; el muestreo canónico exacto por
 ciclos de permutación; el Monte Carlo de Metropolis bosónico; la dinámica de relajación con un
 baño térmico (ecuación maestra determinista y su versión estocástica de Gillespie); el límite
-termodinámico con sus correcciones de tamaño finito, y la extensión con interacción débil de
-Hartree–Fock. La interfaz muestra el gas en una capa 2D y en una capa 3D trazada por la GPU, en
+termodinámico con sus correcciones de tamaño finito, y la extensión con interacción débil:
+Hartree–Fock en 3D, la transición de Berezinskii–Kosterlitz–Thouless en 2D con el punto crítico de
+Prokof'ev–Svistunov, un Monte Carlo de campo clásico y la dinámica de Gross–Pitaevskii estocástica. La interfaz muestra el gas en una capa 2D y en una capa 3D trazada por la GPU, en
 una escala de color elegible, y abre gráficas en tiempo real (V-Plot) de cualquier parámetro
 físico. Este informe explica la física en la que se basa cada parte, resume cómo se desarrolló el
-programa y los problemas encontrados, y documenta la verificación (121 comprobaciones automáticas)
+programa y los problemas encontrados, y documenta la verificación (158 comprobaciones automáticas)
 y el rendimiento medido de cada modo.
 \end{abstract}
 
@@ -71,7 +72,7 @@ partículas ocupa el estado fundamental: es el \emph{condensado}. El programa ti
 
 \begin{description}
   \item[Motor C++ (\archivo{engine/}).] Biblioteca compartida \archivo{libbecengine.so} con una
-    API en C (\archivo{bec\_api.h}). Contiene el espectro de una partícula, los siete modos de
+    API en C (\archivo{bec\_api.h}). Contiene el espectro de una partícula, los nueve modos de
     cálculo, los observables, las imágenes 2D y los volúmenes 3D que dibuja la interfaz. Se compila
     con CMake (proyecto de CLion) y trae un programa de pruebas (\archivo{bec\_validation}) y una
     herramienta de línea de comandos (\archivo{bec\_cli}) que escribe barridos en CSV.
@@ -310,10 +311,81 @@ partícula siente el campo medio de las demás:
     $N = 5000$, $a_s = 0.005\,a_\mathrm{ho}$).
 \end{itemize}
 
+\subsection{Dos dimensiones: la transición BKT}
+\label{sec:bkt}
+
 En dos dimensiones se usa el acoplamiento cuasi-2D $g = \sqrt{8\pi}\hbar^2a_s/(ma_z)$ con
-$a_z = L$ o $a_\mathrm{ho}$. En 2D la función $g_1$ diverge en $z = 1$, así que el criterio estándar
-de Popov no permitiría condensado: el motor toma la solución condensada que alcanza la iteración
-desde una nube térmica vacía (sección~\ref{sec:limitaciones}).
+$a_z = L$ o $a_\mathrm{ho}$, es decir, $\tilde g = mg/\hbar^2 = \sqrt{8\pi}\,a_s/a_z$. Un gas
+uniforme 2D con interacción no condensa a temperatura finita: las fluctuaciones de fase destruyen
+el orden de largo alcance. Lo que aparece es un \emph{superfluido} (transición de
+Berezinskii–Kosterlitz–Thouless, BKT): por debajo de $T_\mathrm{BKT}$ los vórtices están ligados
+en pares y la densidad superfluida salta de 0 a $n_s\lambda_T^2 = 4$~\cite{nelson}. Por eso
+Hartree–Fock no sirve en 2D: $g_1(z)$ diverge en $z = 1$ y el criterio de Popov no admite
+condensado. El motor usa ahora, en el modo 6 con $d = 2$, una ecuación de estado
+$D(X) = n\lambda_T^2$ en función de $X = \mu/\kB T$:
+
+\begin{itemize}
+  \item \textbf{Punto crítico.} Prokof'ev, Ruebenacker y Svistunov lo calcularon con un Monte Carlo
+    de campo clásico~\cite{prs2001}: $D_c = \ln(\xi/\tilde g)$ con $\xi = 380$ y
+    $X_c = (\tilde g/\pi)\ln(\xi_\mu/\tilde g)$ con $\xi_\mu = 13.2$, válidos para $\tilde g\ll1$.
+  \item \textbf{Fase normal} ($X < X_c$): la rama de Hartree–Fock, $D = -\ln(1-\ee^{X-\tilde gD/\pi})$
+    (raíz única, sin condensado), más una corrección de fluctuaciones que crece como
+    $\ee^{-(X_c-X)/w}$ con $w = \tilde g/\pi$, la anchura de la región crítica~\cite{ps2002}, y que
+    lleva $D$ exactamente a $D_c$.
+  \item \textbf{Fase superfluida} ($X > X_c$): cuasi-condensado de Popov,
+    $D = 2\pi X/\tilde g - \ln(C/X)$, con $C$ fijado por la continuidad en $X_c$; a $T\to0$ se
+    recupera Thomas–Fermi. La densidad superfluida es $n_s\lambda^2 = D - (D_c - 4)$: salta de 0 a 4.
+\end{itemize}
+
+En la trampa (aproximación de densidad local) todo se reduce a integrales de $D$: el número de
+átomos es $N = \tau^2P(\mu/\tau)$ con $P(X) = \int_{-\infty}^XD\,\mathrm dX'$, la energía sale del
+teorema del virial ($E = 2\avg V$) y la transición ocurre cuando el centro alcanza $X_c$:
+$\tau_\mathrm{BKT} = \sqrt{N/P(X_c)}$. Con $N = 5000$ y $\tilde g = 0.1$ da
+$\tau_\mathrm{BKT} = 48.6$, frente a $\tau_c = \sqrt{6N}/\pi = 55.1$ del gas ideal. En 2D con
+interacción, $\tau_\mathrm{BKT}$ sustituye a $\tau_c(N)$ como referencia del deslizador $T/T_c$, y
+$N_0$ pasa a ser el número de átomos superfluidos.
+
+\subsection{Campo clásico y Gross–Pitaevskii estocástica}
+\label{sec:campo}
+
+Los modos 7 y 8 describen el gas con un campo complejo $\psi_i$ en una red de celdas de lado $a$,
+con $|\psi_i|^2$ átomos en la celda $i$ y la energía
+\begin{equation}
+  H - \mu N = \sum_{\avg{ij}}J|\psi_i-\psi_j|^2 + \sum_i(V_i + w_i - \mu)|\psi_i|^2 + \frac U2|\psi_i|^4,
+  \qquad J = \frac{\hbar^2}{2ma^2},\quad U = \frac g{a^d}.
+\end{equation}
+Es la aproximación de campo clásico~\cite{blakie}: los modos de baja energía, muy ocupados, se
+comportan clásicamente, y son los que deciden la transición. El paso de la red se elige con
+$J\approx0.25\,\kB T_c$. Los átomos de los modos altos, y la sobreocupación clásica
+($\kB T/\varepsilon$ en lugar de $1/(\ee^{\varepsilon/\kB T}-1)$) de los bajos, se corrigen como hicieron
+Prokof'ev y Svistunov: en cada celda se añade
+$n_\mathrm{UV} = n_\mathrm{BE}(x) - n_\mathrm{RJ}(x)$, el gas de Bose ideal en el continuo menos el
+campo clásico ideal en la red, con $x = (\mu - V - 2gn)/\kB T$, y su campo medio $w_i = 2Un_{\mathrm{UV},i}$
+actúa sobre el campo. Las dos divergencias infrarrojas se cancelan, de modo que $n_\mathrm{UV}$ es finita
+también donde el gas está degenerado.
+
+\begin{itemize}
+  \item \textbf{Modo 7, Monte Carlo.} Barridos de Metropolis más racimos de Wolff~\cite{wolff}: se
+    elige una dirección al azar en el plano complejo y se refleja la componente de $\psi$ a lo largo
+    de ella en un racimo; vale porque los términos locales solo dependen de $|\psi|$, y evita la
+    lentitud crítica de las ondas de fase. El ensemble es gran canónico; $\mu$ se ajusta solo para que
+    $\avg N = N$.
+  \item \textbf{Modo 8, Gross–Pitaevskii estocástica} (SGPE)~\cite{gardiner}:
+    $\mathrm d\psi = -(i+\gamma)(L-\mu)\psi\,\mathrm dt + \mathrm d\xi$ con
+    $\avg{|\mathrm d\xi|^2} = 2\gamma\kB T\,\mathrm dt$, integrada con paso partido (la parte cinética,
+    exacta en el espacio de momentos con la FFT). Con $\gamma = 0$ es la ecuación de Gross–Pitaevskii
+    pura, que conserva $N$ y la energía; con $\gamma>0$ el estado estacionario es el mismo que muestrea
+    el modo 7. Parte del equilibrio a la temperatura actual; al enfriar de golpe se ve crecer el
+    condensado en dominios de fase separados por vórtices que luego se aniquilan (mecanismo de
+    Kibble–Zurek~\cite{zurek}).
+\end{itemize}
+
+Medidas del campo: la fracción superfluida a partir de la helicidad (la rigidez frente a una torsión
+de la fase, en la caja periódica), el cuasi-condensado $n_\mathrm{qc}^2 = 2\avg{n}^2 - \avg{n^2}$ (nulo
+para un campo térmico gaussiano, igual a $n$ para uno coherente), la ocupación del modo $k = 0$ (el
+condensado de la caja periódica) y los vórtices, contando las plaquetas de la red donde la fase da una
+vuelta. La vista «estados» muestra, en la trampa, la fase $\arg\psi$, donde los vórtices son los puntos
+en los que confluyen todos los colores.
 
 \subsection{De la física a la imagen}
 \label{sec:imagen}
@@ -353,7 +425,8 @@ El directorio del proyecto contenía solo el documento \archivo{modelo\_fisico\_
 ecuaciones del modelo (secciones 1 a 11). No había código ni control de versiones. Todo lo descrito
 aquí se escribió en cuatro sesiones de trabajo el 24 de noviembre de 2026 y se guardó después en
 git en cuatro commits: el modelo (\texttt{d66396d}), el motor (\texttt{d487f26}), el simulador
-(\texttt{64f5b4a}) y esta documentación.
+(\texttt{64f5b4a}) y esta documentación (\texttt{2e9d05a}). Una quinta sesión atacó las
+limitaciones de la interacción débil (recomendación 3 de la versión anterior de este informe).
 
 %======================================================================
 \section{Desarrollo}
@@ -386,6 +459,11 @@ Sesión & Trabajo realizado \\
 4. Optimización &
   Hartree–Fock en la trampa reescrito con una tabla del potencial químico local: de 266\,ms a
   17\,ms por temperatura en 2D, para que la rampa sea fluida. \\
+5. Interacción en 2D y dinámica &
+  Modelo BKT con el punto crítico de Prokof'ev–Svistunov en lugar de Hartree–Fock en 2D; Monte
+  Carlo de campo clásico (modo 7) y Gross–Pitaevskii estocástica (modo 8) en 2D y 3D, con la
+  corrección de los modos altos, vista de fase, vórtices y fracción superfluida; 37 comprobaciones
+  nuevas. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -429,6 +507,22 @@ Prueba de Hartree–Fock en la caja con la expectativa equivocada &
   excitaciones). Se corrigió la prueba, no el motor. \\
 Hartree–Fock en la trampa 2D: 266\,ms por temperatura &
   Ver la sección~\ref{sec:hf-opt}. \\
+La realimentación de $\mu$ del campo clásico oscilaba ($\pm7\,\hbar\omega$) &
+  La amplitud del campo tarda $\sim30$ barridos en responder a $\mu$. Se estima $\mathrm dN/\mathrm d\mu$
+  sin ruido, $\chi = \sum\rho^2/(\kB T + U\rho^2)$, con ganancia baja (0.03) y un tope del 1\,\% por
+  paso; se arranca de un perfil de Thomas–Fermi. \\
+El cuasi-condensado salía mayor que $N$ o del 56\,\% por encima de $T_\mathrm{BKT}$ &
+  Era ruido estadístico de las celdas térmicas (y la primera muestra, que daba $\avg{n^2} = n^2$).
+  Se promedia la fracción local en bloques de $3^d$ celdas, se exige que supere 0.3 y se limita a la
+  densidad total de la celda. En la caja periódica se usa la ocupación de $k = 0$. \\
+La SGPE no reproducía el equilibrio del Monte Carlo y la GPE pura no conservaba la energía &
+  El campo medio $w_i = 2Un_{\mathrm{UV},i}$ se recalculaba con la densidad instantánea de cada celda:
+  un potencial que fluctúa con el ruido térmico y calienta el gas. Ahora usa la densidad suavizada en
+  el espacio y en el tiempo, y queda congelado con $\gamma = 0$. Las colas de la trampa necesitaban
+  además ruido de Ornstein–Uhlenbeck exacto. \\
+Enfriar de golpe vaciaba la trampa &
+  Con $\mu$ fijo, la nube se evaporaba antes de que la realimentación reaccionara. Al cambiar $T$,
+  $\mu$ se desplaza lo que predice el modelo de equilibrio (BKT en 2D, Hartree–Fock en 3D). \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -475,8 +569,9 @@ avanza exactamente a la velocidad nominal (10 pasos/s), con unas 36 actualizacio
 
 \subsection{Pruebas automáticas del motor}
 
-\archivo{engine/build/bec\_validation} ejecuta 121 comprobaciones en 1.3\,s. Siguen las pruebas V1
-a V8 de la sección 11 del modelo y añaden las del espectro, la dinámica y las extensiones:
+\archivo{engine/build/bec\_validation} ejecuta 158 comprobaciones en unos 40\,s (casi todo, los
+Monte Carlo de campo clásico). Siguen las pruebas V1 a V8 de la sección 11 del modelo y añaden las
+del espectro, la dinámica y las extensiones:
 
 \begin{table}[H]
 \centering
@@ -502,12 +597,26 @@ Dinámica & 4 & La ecuación maestra conserva $N$, $\mathcal F$ decrece y relaja
 Gillespie & 3 & $N$ conservado; $\avg{N_0}$ y $\avg{E}$ temporales frente al canónico exacto ($<4\,\%$). \\
 Hartree–Fock & 9 & Caja con $a_s=0$ igual al ideal; $N_0+N_\mathrm{ex}=N$; $F=E-TS$; $T\to0$; $\mu$ de
   Thomas–Fermi; desplazamiento de $T_c$. \\
+BKT 2D & 19 & $D(X_c) = \ln(380/\tilde g)$, $X_c$, continuidad, límite clásico, rama de Hartree–Fock,
+  salto $n_s\lambda^2 = 4$, $\mathrm dP/\mathrm dX = D$; trampa: $\int n = N$, $\int n_s = N_s$, $F = E - TS$,
+  $D(0) = D_c$ en $\tau_\mathrm{BKT}$, $\tau_\mathrm{BKT} < \tau_c$ ideal; caja; modo 6 por la API. \\
+Campo clásico y SGPE & 18 & Rayleigh–Jeans en red frente a suma directa; corrección UV finita; gas
+  ideal 2D y 3D; punto crítico de Prokof'ev–Svistunov y salto de $n_s$; GPE: $N$ y $E$ conservados;
+  SGPE frente a Monte Carlo; trampa 2D frente al modelo BKT; modos 7 y 8 en la caja 3D. \\
 Límite termodinámico & 3 & $\tau_c(\infty)$ en caja y trampa; salto de $C/N\kB$ en $T_c$ de la trampa 3D
   ($9\zeta(3)/\zeta(2) = 6.577$). \\
 Estimadores de $T_c$ & 1 & El máximo de $C_N$ cae cerca de $T_c$. \\
 \bottomrule
 \end{tabularx}
 \end{table}
+
+Valores de las pruebas nuevas (red de $32^2$, $\tilde g = 0.1$): en $\mu = \mu_c$ el campo clásico da
+$n\lambda^2 = 8.11$ frente a $\ln(380/\tilde g) = 8.24$; en $0.7\,\mu_c$ y $1.3\,\mu_c$, 4.99 y 11.55
+frente a 4.73 y 11.43 de la ecuación de estado BKT, y $n_s\lambda^2$ pasa de 0.25 a 4.2 y 8.7. En la
+trampa 2D ($N = 3000$, $0.7\,T_\mathrm{BKT}$) el $\mu$ del campo clásico es 8.355 frente a 8.347 del
+modelo. En la caja 3D ($N = 5000$, $0.5\,T_c$) el condensado $k = 0$ es 0.63$N$ (gas ideal: 0.65$N$) y
+la fracción superfluida, 0.77. El Monte Carlo y la SGPE dan el mismo equilibrio al 1.5\,\%, y la GPE
+pura conserva la energía al 0.3\,\%.
 
 Algunos valores: el muestreo exacto da $\avg{N_0} = 37.53$ frente a 37.55 exacto; Metropolis, 38.27
 (aceptación 24\,\%); Gillespie, 37.37 (183\,437 eventos, 15.5\,\% nulos). El desplazamiento finito de
@@ -524,6 +633,14 @@ columna y MIP (sistema 3D, isótropo y con $\omega_z = 3$); rotación con el rat
 la caja de referencia alineada; selector de color (cian y \emph{Restablecer}, con el archivo de
 preferencias actualizado); Gillespie en ejecución y Hartree–Fock en 3D y con rampa en 2D. No hay
 pruebas automáticas de la interfaz.
+
+Para los modos 6--8 se comprobó que la aplicación arranca con la biblioteca nueva y, con un programa
+de consola que usa las mismas clases de interop y \texttt{SimulationController}, que los cuatro casos
+(BKT en la trampa 2D, campo clásico en la trampa 2D, SGPE en la caja 2D y en la trampa 3D) avanzan,
+devuelven los observables nuevos e imágenes de densidad y de fase. Las imágenes de un enfriamiento
+brusco con la SGPE (trampa 2D, $N = 20\,000$, de $1.3$ a $0.3\,T_\mathrm{BKT}$, $\gamma = 0.05$) se
+revisaron a mano: el condensado crece en dominios de fase y los vórtices bajan de unos 170 a 26 entre
+$t = 2$ y $t = 6\,\omega^{-1}$. Los nuevos controles de la interfaz no se manejaron con el ratón.
 
 %======================================================================
 \section{Rendimiento}
@@ -544,7 +661,7 @@ fluido: con Hartree–Fock 2D (26\,ms por iteración) se observan 36 actualizaci
 \small
 \begin{tabular}{@{}lccc@{}}
 \toprule
-Modo (trampa armónica) & Paso a $T$ fija & Paso con cambio de $T$ & Notas \\
+Modo (trampa armónica) & $T$ fija & Cambio de $T$ & Notas \\
 \midrule
 Gran canónico & 0.01\,ms & 0.13\,ms (2D) / 0.04\,ms (3D) & Newton, 5 iteraciones \\
 Canónico exacto & 0.01\,ms & 70\,ms & recursión $O(N^2)$ \\
@@ -553,12 +670,20 @@ Metropolis (2 barridos) & 0.3\,ms & 0.3--0.4\,ms & 10\,000 movimientos \\
 Ecuación maestra & 0.05--0.24\,ms & 0.1--0.4\,ms & subpasos exponenciales \\
 Gillespie & 0.7\,ms & 0.9\,ms & $O(\log M)$ por evento \\
 Hartree–Fock & 0.01\,ms & 17.8\,ms (2D) / 14.5\,ms (3D) & tabla en $m$ + $C_V$ \\
+BKT (2D) & 0.01\,ms & 0.15\,ms & tabla de $D(X)$ \\
+Campo clásico, 1 barrido & 9 / 45\,ms & igual & 2D $256^2$ / 3D $64^3$ \\
+SGPE, 1 subpaso & 15 / 70\,ms & igual & 2D / 3D; dos FFT \\
 \bottomrule
 \end{tabular}
 \caption{Tiempo de un paso del motor. En las cajas los tiempos son parecidos; la ecuación maestra
 en la caja dura 2D sube a 4\,ms por su mayor número de niveles, y Hartree–Fock en la caja tarda
 1--9\,ms.}
 \end{table}
+
+En los modos de campo el coste depende de la red y no de $N$: en la caja 2D ($64^2$) un barrido o un
+subpaso cuestan 1\,ms. Al reiniciar, la SGPE termaliza el campo con unos 100 barridos de Monte Carlo
+(1.6\,s en la trampa 2D, 2.7\,s en la 3D, que incluyen tabular la corrección UV en 3D la primera vez).
+El simulador limita cada paso a unos 50\,ms en estos modos para que el render alcance el motor.
 
 La recursión canónica crece como $N^2$: 2.5\,ms con $N = 1000$, 71\,ms con 5000 y 938\,ms con
 20\,000. Por eso los modos canónicos limitan $N$ a 30\,000, y conviene usar el gran canónico o la
@@ -584,15 +709,23 @@ otros 8\,MB como textura RG16F.
 \label{sec:limitaciones}
 
 \begin{itemize}
-  \item \textbf{Hartree–Fock en 2D}: el criterio estándar de Popov no permite condensado en 2D,
-    porque $g_1(1)$ diverge. El motor toma la rama condensada que alcanza la iteración desde una
-    nube térmica vacía; el campo medio por densidad local admite también una solución sin
-    condensado. El resultado 2D debe leerse como un cuasi-condensado de campo medio, no como una
-    predicción cuantitativa (en 2D la física correcta es la de Berezinskii–Kosterlitz–Thouless).
+  \item \textbf{BKT en 2D} (resuelto en esta versión, sección~\ref{sec:bkt}): el punto crítico es el
+    de Prokof'ev–Svistunov, pero la región de fluctuaciones está interpolada y $n_s$ en la fase
+    superfluida es un modelo ($D - D_c + 4$). El Monte Carlo de campo clásico coincide con esa
+    ecuación de estado a menos del 6\,\%; las fórmulas valen para $\tilde g\ll1$ (el motor limita
+    $\tilde g\le3$).
   \item \textbf{Hartree–Fock en la trampa}: las vistas de estados y de momentos usan ocupaciones
     efectivas (gas ideal ajustado a $N_0$ y $N_\mathrm{ex}$ de Hartree–Fock); solo la densidad
-    espacial es la autoconsistente. No hay dinámica con interacción ni Gross–Pitaevskii fuera de
-    Thomas–Fermi. En la caja dura se usa la fórmula de la caja periódica con densidad uniforme.
+    espacial es la autoconsistente. En la caja dura se usa la fórmula de la caja periódica con
+    densidad uniforme. La dinámica con interacción la dan ahora los modos de campo
+    (sección~\ref{sec:campo}).
+  \item \textbf{Campo clásico y SGPE}: son gran canónicos ($N$ fluctúa un 2--5\,\% alrededor del valor
+    pedido). La red está limitada a $256^2$ y $64^3$; en trampas 3D grandes el paso supera a
+    $\lambda_T$ y el condensado ocupa pocas celdas. La corrección de los modos altos es de primer
+    orden. La fracción superfluida solo se mide en la caja periódica; en la trampa, $N_0$ es un
+    estimador estadístico del cuasi-condensado que sigue los cambios con un retraso de unas 100
+    muestras. La SGPE es la versión «simple growth» (sin término de dispersión de energía ni
+    proyector) y no incluye rotación.
   \item \textbf{Caja dura}: la nube térmica de la vista espacial es una aproximación de
     Maxwell–Boltzmann por ejes.
   \item \textbf{Ecuación maestra y Gillespie}: $\Gamma_{ij}$ uniforme (todos los estados acoplados
@@ -603,7 +736,8 @@ otros 8\,MB como textura RG16F.
   \item \textbf{Canónico}: coste $N^2$; limitado a $N\le30\,000$.
   \item \textbf{Capa 3D}: en la vista de ocupación de estados, los estados térmicos se ven tenues
     (pocas partículas por estado). Con 128$^3$ y la CPU la fluidez baja; la GPU no tiene ese problema.
-  \item \textbf{Pruebas}: solo el motor tiene pruebas automáticas; la interfaz se probó a mano.
+  \item \textbf{Pruebas}: solo el motor tiene pruebas automáticas; la interfaz se probó a mano, y los
+    controles nuevos de los modos 6--8 solo a través de las clases del controlador.
   \item \textbf{Plataformas}: probado solo en Linux con X11. El código de carga de la biblioteca
     contempla Windows y macOS, pero no se ha compilado ni ejecutado allí.
 \end{itemize}
@@ -615,8 +749,11 @@ otros 8\,MB como textura RG16F.
   \item Añadir integración continua que compile el motor y ejecute \archivo{bec\_validation}.
   \item Añadir pruebas automáticas de la interfaz (al menos del controlador y de los ViewModels)
     y de la API C desde C\#.
-  \item Sustituir Hartree–Fock en 2D por un modelo adecuado (BKT o Monte Carlo clásico de campo) y
-    añadir la dinámica de Gross–Pitaevskii para ver el condensado interactuante fuera del equilibrio.
+  \item \emph{Hecho en esta versión:} Hartree–Fock en 2D sustituido por el modelo BKT y el Monte Carlo
+    de campo clásico; dinámica de Gross–Pitaevskii estocástica. Quedan como mejoras: tabular la
+    ecuación de estado de la región de fluctuaciones con el propio Monte Carlo de campo, añadir el
+    término de dispersión de energía y la rotación (red de vórtices) a la SGPE y una versión canónica
+    del campo clásico.
   \item Tasas de la ecuación maestra dependientes de la energía (colisiones con el baño) y
     acoplamiento por vecinos.
   \item Probar y empaquetar en Windows (CMake con MSVC y \texttt{dotnet publish}).
@@ -648,6 +785,21 @@ otros 8\,MB como textura RG16F.
   \emph{Phys. Lett. A} \textbf{208}, 188 (1995).
 \bibitem{ketterle} W.~Ketterle y N.~J.~van Druten, «Bose--Einstein condensation of a finite number of
   particles trapped in one or three dimensions», \emph{Phys. Rev. A} \textbf{54}, 656 (1996).
+\bibitem{nelson} D.~R.~Nelson y J.~M.~Kosterlitz, «Universal jump in the superfluid density of
+  two-dimensional superfluids», \emph{Phys. Rev. Lett.} \textbf{39}, 1201 (1977).
+\bibitem{prs2001} N.~Prokof'ev, O.~Ruebenacker y B.~Svistunov, «Critical point of a weakly interacting
+  two-dimensional Bose gas», \emph{Phys. Rev. Lett.} \textbf{87}, 270402 (2001).
+\bibitem{ps2002} N.~Prokof'ev y B.~Svistunov, «Two-dimensional weakly interacting Bose gas in the
+  fluctuation region», \emph{Phys. Rev. A} \textbf{66}, 043608 (2002).
+\bibitem{blakie} P.~B.~Blakie, A.~S.~Bradley, M.~J.~Davis, R.~J.~Ballagh y C.~W.~Gardiner, «Dynamics and
+  statistical mechanics of ultra-cold Bose gases using c-field techniques», \emph{Adv. Phys.}
+  \textbf{57}, 363 (2008).
+\bibitem{wolff} U.~Wolff, «Collective Monte Carlo updating for spin systems», \emph{Phys. Rev. Lett.}
+  \textbf{62}, 361 (1989).
+\bibitem{gardiner} C.~W.~Gardiner y M.~J.~Davis, «The stochastic Gross--Pitaevskii equation: II»,
+  \emph{J. Phys. B} \textbf{36}, 4731 (2003).
+\bibitem{zurek} W.~H.~Zurek, «Cosmological experiments in superfluid helium?», \emph{Nature}
+  \textbf{317}, 505 (1985).
 \bibitem{giorgini} S.~Giorgini, L.~P.~Pitaevskii y S.~Stringari, «Condensate fraction and critical
   temperature of a trapped interacting Bose gas», \emph{Phys. Rev. A} \textbf{54}, R4633 (1996).
 \end{thebibliography}

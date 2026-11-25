@@ -18,7 +18,7 @@ El proyecto tiene dos partes:
 # 1) Motor (CLion: abrir la carpeta engine/)
 cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build engine/build -j
-./engine/build/bec_validation          # pruebas V1–V8 del modelo + Gillespie y Hartree–Fock (121 comprobaciones)
+./engine/build/bec_validation          # V1–V8 del modelo + Gillespie, Hartree–Fock, BKT 2D, campo clásico y SGPE (158 comprobaciones, ~40 s)
 
 # 2) Simulador (Rider: abrir sim/BecSim.sln y ejecutar BecSim.App)
 dotnet run --project sim/BecSim.App
@@ -42,14 +42,18 @@ Unidades del modelo: energías en ε (ε_u para la caja, ħω̄ para la trampa),
 | `master_equation` — ecuación maestra con baño a T(t); factorizada O(L) e integrador exponencial; conserva N y F decrece | §6 |
 | `gillespie` — Gillespie estocástico sobre enteros n_j: r = W n_i(1+n_j), Δt = −ln U/R; tasa factorizada R = γ·A·B con árboles de Fenwick (O(log M) por evento); estado estacionario canónico | §6 |
 | `hartree_fock` — caja: autoconsistencia discreta en (N₀, μ) con ε̃_k = ε_k + 2gn, ε̃₀ = g(2n − n₀); trampa: Hartree–Fock–Popov semiclásico (LDA) con condensado de Thomas–Fermi, resuelto como tabla n(m) del potencial químico local m = μ − V (una ecuación escalar por nodo, ~15 ms por temperatura); reproduce μ_TF y δT_c/T_c ≈ −1.33 (a_s/a_ho) N^{1/6} | §10 |
+| `bkt2d` — gas 2D con interacción: transición BKT con el punto crítico de Prokof'ev–Svistunov (n_cλ² = ln(380/g̃), μ_c = (g̃T/π) ln(13.2/g̃)); rama normal de Hartree–Fock + región de fluctuaciones, cuasi-condensado de Popov, salto n_sλ² = 4; trampa por LDA con N = τ²∫D dX y τ_BKT = √(N/P(X_c)) | §10 |
+| `classical_field` + `fft` — campo complejo ψ en red (J\|ψ_i−ψ_j\|² + (V−μ)\|ψ\|² + U\|ψ\|⁴/2) con la corrección n_BE − n_RJ de los modos altos; Monte Carlo (Metropolis + racimos de Wolff, μ por realimentación) y Gross–Pitaevskii estocástica (paso partido con FFT, γ = 0: GPE pura); helicidad n_s, cuasi-condensado, condensado k = 0, vórtices | §10 |
 | `thermo_limit` — g_s(z), ζ(s), T_c(∞), referencias η₀, E/N, C/N; corrección finita de la trampa 3D; T_c(N); estimadores T_c⁽¹⁻⁴⁾ y extrapolación | §7–8 |
 | `simulation` + `bec_api.h` — orquestación, observables (§9), imágenes 2D y volúmenes 3D; API C para P/Invoke | §9 |
 
 `bec_cli <geom> <dim> <N> <modo> <T0/Tc> <T1/Tc> <puntos>` imprime un barrido de equilibrio en CSV.
 
 Modos del motor (`BecParams.mode`): 0 gran canónico, 1 canónico exacto, 2 muestreo canónico,
-3 Metropolis, 4 ecuación maestra, 5 Gillespie, 6 Hartree–Fock (`BecParams.a_s` = a_s/L o a_s/a_ho).
-En 2D Hartree–Fock usa el acoplamiento cuasi-2D g = √(8π) ħ²a_s/(m a_z) con a_z = L o a_ho.
+3 Metropolis, 4 ecuación maestra, 5 Gillespie, 6 Hartree–Fock (en 2D, modelo BKT), 7 campo clásico
+(Monte Carlo), 8 Gross–Pitaevskii estocástica (`BecParams.damping` = γ). En los modos 6–8,
+`BecParams.a_s` = a_s/L o a_s/a_ho; en 2D se usa el acoplamiento cuasi-2D g = √(8π) ħ²a_s/(m a_z)
+con a_z = L o a_ho, y la temperatura de referencia (T/T_c) es τ_BKT.
 
 ## Simulador C# (`sim/`)
 
@@ -63,7 +67,9 @@ En 2D Hartree–Fock usa el acoplamiento cuasi-2D g = √(8π) ħ²a_s/(m a_z) c
   modo del motor, visualización y observables en vivo; estimadores de T_c.
 - **Panel derecho:** la capa activa.
   - **Capa 2D** (escala de color): ocupación de estados (n_x, n_y), densidad espacial (columna ∫dz
-    en 3D) o momentos / tiempo de vuelo. Escala log/lineal, zoom, corte o proyección en 3D.
+    en 3D) o momentos / tiempo de vuelo. Escala log/lineal, zoom, corte o proyección en 3D. En los
+    modos de campo (7, 8), la vista de estados muestra la fase arg ψ en la trampa y la caja dura:
+    los vórtices son los puntos donde confluyen todas las fases.
   - **Capa 3D** (trazado de rayos por **GPU**, OpenGL 3.3 / GLES 3.0, con respaldo en CPU): para sistemas d = 3 muestra el volumen
     n(x, y, z) del motor (`bec_render_volume`) como *nube luminosa* (emisión–absorción), *densidad
     de columna* ∫ρ dl a lo largo de la visual o *máxima intensidad*. Para sistemas d = 2 dibuja la

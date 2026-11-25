@@ -151,9 +151,13 @@
               <TextBlock Classes="header" Text="Motor físico (C++)" />
               <ComboBox ItemsSource="{Binding ModeOptions}" SelectedIndex="{Binding ModeIndex}" />
               <TextBlock Classes="help" Text="{Binding ModeHelp}" />
-              <StackPanel IsVisible="{Binding IsHartreeFock}">
+              <StackPanel IsVisible="{Binding UsesScattering}">
                 <TextBlock Classes="label" Text="{Binding ScatteringLabel}" />
                 <NumericUpDown Value="{Binding ScatteringLength}" Minimum="0" Maximum="1" Increment="0.001" FormatString="0.#####" />
+              </StackPanel>
+              <StackPanel IsVisible="{Binding IsGrossPitaevskii}">
+                <TextBlock Classes="label" Text="Amortiguamiento γ de la SGPE (0 = GPE pura)" />
+                <NumericUpDown Value="{Binding Damping}" Minimum="0" Maximum="10" Increment="0.01" FormatString="0.###" />
               </StackPanel>
               <StackPanel IsVisible="{Binding UsesGamma}">
                 <TextBlock Classes="label" Text="Tasa de acoplamiento al baño Γ" />

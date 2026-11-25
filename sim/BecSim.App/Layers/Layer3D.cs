@@ -127,6 +127,7 @@ public sealed class Layer3D : IVisualizationLayer
         else if (!HasData) return false;
         info = Info;
         if (info.Nx <= 0 || info.Ny <= 0 || info.Nz <= 0) return false;
+        if (info.Kind == 4) s = s with { LogScale = false, LockScale = false };   // fase: escala lineal [0, 2π]
 
         int w = Math.Max(16, TargetSize.Width), h = Math.Max(16, TargetSize.Height);
         if (!UseGpu && (Bitmap == null || Bitmap.PixelSize.Width != w || Bitmap.PixelSize.Height != h))
@@ -180,7 +181,7 @@ public sealed class Layer3D : IVisualizationLayer
         {
             ScaleMax = vmax;
             ScaleMin = s.LogScale ? vmax * Math.Pow(10, -decades) : 0;
-            ScaleLabel = info.Kind is 0 or 1 ? "partículas/estado" : "densidad";
+            ScaleLabel = info.Kind is 0 or 1 ? "partículas/estado" : info.Kind == 4 ? "fase arg ψ" : "densidad";
         }
 
         using (var fb = Bitmap!.Lock())
@@ -215,7 +216,7 @@ public sealed class Layer3D : IVisualizationLayer
         frame.Mode = IsHeightfield ? 3 : (int)Mode;
         frame.Version = ++_gpuVersion;
 
-        ScaleLabel = info.Kind is 0 or 1 ? "partículas/estado" : "densidad";
+        ScaleLabel = info.Kind is 0 or 1 ? "partículas/estado" : info.Kind == 4 ? "fase arg ψ" : "densidad";
         if (frame.Mode == 1)
         {
             // máximo de la densidad de columna estimado con un trazado grueso en CPU

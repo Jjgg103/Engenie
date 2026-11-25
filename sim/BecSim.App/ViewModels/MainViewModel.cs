@@ -38,7 +38,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var o in new[]
                  {
                      Obs.Tau, Obs.TOverTc, Obs.Eta0, Obs.N0, Obs.Mu, Obs.EPerN, Obs.SPerN, Obs.CvPerN,
-                     Obs.DN0Rel, Obs.MeanCycle, Obs.Acceptance, Obs.Time,
+                     Obs.DN0Rel, Obs.MeanCycle, Obs.NsFrac, Obs.Vortices, Obs.Acceptance, Obs.Time,
                  })
             Readouts.Add(new ReadoutItem(o, ShortName(o)));
         UpdateModeHelp();
@@ -60,7 +60,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         "Metropolis MC (bosónico)",
         "Ecuación maestra (dinámica)",
         "Gillespie estocástico (dinámica)",
-        "Hartree–Fock (interacción débil)",
+        "Hartree–Fock / BKT 2D (interacción débil)",
+        "Campo clásico (Monte Carlo, BKT)",
+        "Gross–Pitaevskii estocástica (dinámica)",
     };
     public string[] TolOptions { get; } = { "1e-10", "1e-12", "1e-14", "1e-16" };
     public string[] ViewOptions { get; } = { "Ocupación de estados (n_x, n_y)", "Densidad espacial", "Momentos / tiempo de vuelo" };
@@ -77,6 +79,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _modeIndex;
     [ObservableProperty] private decimal? _gamma = 1;
     [ObservableProperty] private decimal? _scatteringLength = 0.005m;
+    [ObservableProperty] private decimal? _damping = 0.05m;
     [ObservableProperty] private int _tolIndex = 2;
     [ObservableProperty] private bool _bosonic = true;
     [ObservableProperty] private decimal? _seed = 20261124;
@@ -224,6 +227,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public bool IsMasterEquation => ModeIndex == (int)EngineMode.MasterEquation;
     public bool UsesGamma => ModeIndex is (int)EngineMode.MasterEquation or (int)EngineMode.Gillespie;
     public bool IsHartreeFock => ModeIndex == (int)EngineMode.HartreeFock;
+    /// <summary>Modos con interacción (a_s): Hartree–Fock/BKT, campo clásico y SGPE.</summary>
+    public bool UsesScattering => ModeIndex >= (int)EngineMode.HartreeFock;
+    public bool IsGrossPitaevskii => ModeIndex == (int)EngineMode.GrossPitaevskii;
+    /// <summary>En 2D con interacción la temperatura de referencia es τ_BKT.</summary>
+    public bool UsesBKT => UsesScattering && DimIndex == 0;
     public string ScatteringLabel => GeometryIndex == (int)GeometryKind.Harmonic
         ? "Longitud de dispersión a_s / a_ho" : "Longitud de dispersión a_s / L";
     public string PlayLabel => Running ? "⏸  Pausar" : "▶  Iniciar";
@@ -231,13 +239,25 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         EngineMode.Metropolis => "barridos MC",
         EngineMode.MasterEquation or EngineMode.Gillespie => "1/Γ",
+        EngineMode.ClassicalField => "barridos MC",
+        EngineMode.GrossPitaevskii => IsTrap ? "1/ω̄" : "ħ/ε_u",
         _ => "pasos",
     };
 
     public LayerViewSettings ViewSettings => new((LayerView)ViewIndex, Slice3D, Zoom, LogScale, Decades, LockScale);
 
-    partial void OnGeometryIndexChanged(int value) { OnPropertyChanged(nameof(IsTrap)); OnPropertyChanged(nameof(ScatteringLabel)); ApplySettings(); }
-    partial void OnDimIndexChanged(int value) { OnPropertyChanged(nameof(Is3D)); OnPropertyChanged(nameof(ShowSliceOption)); ApplySettings(); }
+    partial void OnGeometryIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsTrap)); OnPropertyChanged(nameof(ScatteringLabel)); OnPropertyChanged(nameof(TimeUnit));
+        if ((EngineMode)ModeIndex == EngineMode.GrossPitaevskii) SpeedLog = DefaultSpeedLog(EngineMode.GrossPitaevskii);
+        ApplySettings();
+    }
+    partial void OnDimIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(Is3D)); OnPropertyChanged(nameof(ShowSliceOption)); OnPropertyChanged(nameof(UsesBKT));
+        UpdateModeHelp();
+        ApplySettings();
+    }
     partial void OnAnisoXChanged(decimal? value) => ApplySettings();
     partial void OnAnisoYChanged(decimal? value) => ApplySettings();
     partial void OnAnisoZChanged(decimal? value) => ApplySettings();
@@ -248,20 +268,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsMasterEquation));
         OnPropertyChanged(nameof(UsesGamma));
         OnPropertyChanged(nameof(IsHartreeFock));
+        OnPropertyChanged(nameof(UsesScattering));
+        OnPropertyChanged(nameof(IsGrossPitaevskii));
+        OnPropertyChanged(nameof(UsesBKT));
         OnPropertyChanged(nameof(TimeUnit));
         UpdateModeHelp();
-        // velocidad típica por modo
-        SpeedLog = (EngineMode)value switch
-        {
-            EngineMode.Metropolis => Math.Log10(200),
-            EngineMode.MasterEquation => Math.Log10(20),
-            EngineMode.Gillespie => Math.Log10(5),
-            _ => Math.Log10(10),
-        };
+        SpeedLog = DefaultSpeedLog((EngineMode)value);
         ApplySettings();
     }
+
+    /// <summary>Velocidad típica por modo (log₁₀ de unidades de t por segundo).</summary>
+    private double DefaultSpeedLog(EngineMode m) => m switch
+    {
+        EngineMode.Metropolis => Math.Log10(200),
+        EngineMode.MasterEquation => Math.Log10(20),
+        EngineMode.Gillespie => Math.Log10(5),
+        EngineMode.ClassicalField => Math.Log10(30),
+        EngineMode.GrossPitaevskii => IsTrap ? Math.Log10(2) : Math.Log10(0.02),
+        _ => Math.Log10(10),
+    };
     partial void OnGammaChanged(decimal? value) => ApplySettings();
     partial void OnScatteringLengthChanged(decimal? value) => ApplySettings();
+    partial void OnDampingChanged(decimal? value) => ApplySettings();
     partial void OnTolIndexChanged(int value) => ApplySettings();
     partial void OnBosonicChanged(bool value) => ApplySettings();
     partial void OnSeedChanged(decimal? value) => ApplySettings();
@@ -292,7 +320,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             EngineMode.Metropolis => "Transferencias i→j entre vecinos con A = min[1,(n_j+1)/n_i·e^{−βΔε}]. Parte de un estado clásico y condensa por estimulación bosónica.",
             EngineMode.MasterEquation => "df_i/dt con baño a T(t): relajación hacia Bose–Einstein. Use la rampa de enfriamiento para ver formarse el condensado.",
             EngineMode.Gillespie => "Saltos i→j exactos con tasas r = W n_i(1+n_j) y Δt = −ln U/R sobre enteros n_j: la ecuación maestra con su ruido. Estado estacionario canónico.",
+            EngineMode.HartreeFock when DimIndex == 0 => "2D: transición BKT. Rama normal de Hartree–Fock + punto crítico de Prokof'ev–Svistunov n_cλ² = ln(380/g̃), μ_c = (g̃T/π) ln(13.2/g̃); cuasi-condensado de Popov y salto n_sλ² = 4. N₀ = átomos superfluidos; T/T_c se mide respecto de T_BKT.",
             EngineMode.HartreeFock => "Campo medio autoconsistente. Caja: ε̃_k = ε_k + 2gn, ε̃₀ = g(2n−n₀). Trampa: condensado de Thomas–Fermi + nube térmica (LDA); T_c baja ≈ 1.33 (a_s/a_ho) N^{1/6}.",
+            EngineMode.ClassicalField => "Campo complejo ψ en red con H = Σ J|ψ_i−ψ_j|² + (V−μ)|ψ|² + (U/2)|ψ|⁴, muestreado por Metropolis + racimos de Wolff; los modos sobre el corte se añaden con la corrección de Prokof'ev–Svistunov. μ se ajusta solo para que ⟨N⟩ = N. Muestra vórtices (vista «estados» = fase) y la fracción superfluida.",
+            EngineMode.GrossPitaevskii => "SGPE: dψ = −(i+γ)(L−μ)ψ dt + ruido térmico, paso partido con FFT. Parte del equilibrio a la T actual; enfríe con la rampa para ver crecer el condensado con vórtices (Kibble–Zurek). γ = 0: Gross–Pitaevskii pura (conserva N y E).",
             _ => "",
         };
     }
@@ -305,7 +336,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             (GeometryKind)GeometryIndex, DimIndex == 1 ? 3 : 2,
             (int)(AnisoX ?? 1), (int)(AnisoY ?? 1), (int)(AnisoZ ?? 1),
             (EngineMode)ModeIndex, (double)Math.Max(1, N ?? 1000), tol[Math.Clamp(TolIndex, 0, 3)],
-            (double)(Gamma ?? 1), Bosonic, (ulong)(Seed ?? 1), (double)(ScatteringLength ?? 0));
+            (double)(Gamma ?? 1), Bosonic, (ulong)(Seed ?? 1), (double)(ScatteringLength ?? 0), (double)(Damping ?? 0));
         if (s.Mode is EngineMode.Canonical or EngineMode.CanonicalSampling && s.N > SimulationController.MaxCanonicalN)
             StatusText = $"Modo canónico: N se limita a {SimulationController.MaxCanonicalN} (coste O(N²)).";
         Controller.Apply(s);
@@ -389,7 +420,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         double tc = Controller.TauC;
         TemperatureText = string.Create(CultureInfo.InvariantCulture,
-            $"T/T_c = {TRatio:0.000}    τ = {TRatio * tc:0.###}    (τ_c(N) = {tc:0.###})");
+            $"T/T_c = {TRatio:0.000}    τ = {TRatio * tc:0.###}    ({(UsesBKT ? "τ_BKT" : "τ_c(N)")} = {tc:0.###})");
     }
 
     private static string ShortName(Obs o) => o switch
@@ -405,6 +436,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Obs.DN0Rel => "ΔN₀/N",
         Obs.MeanCycle => "⟨ℓ⟩ ciclos",
         Obs.Acceptance => "Aceptación MC",
+        Obs.NsFrac => "n_s/n superfluido",
+        Obs.Vortices => "Vórtices",
         Obs.Time => "t",
         _ => o.ToString(),
     };

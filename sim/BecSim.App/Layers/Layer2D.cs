@@ -41,6 +41,7 @@ public sealed class Layer2D : IVisualizationLayer
             _lockedMax = double.NaN;
         }
 
+        if (info.Kind == 4) s = s with { LogScale = false, LockScale = false };   // fase: escala lineal [0, 2π]
         double vmax = info.VMax;
         if (s.LockScale)
         {

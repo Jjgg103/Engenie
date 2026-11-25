@@ -6,20 +6,25 @@ namespace BecSim.Simulation;
 public enum EngineMode
 {
     GrandCanonical = 0, Canonical = 1, CanonicalSampling = 2, Metropolis = 3, MasterEquation = 4,
-    Gillespie = 5, HartreeFock = 6,
+    Gillespie = 5, HartreeFock = 6, ClassicalField = 7, GrossPitaevskii = 8,
 }
 public enum GeometryKind { BoxPeriodic = 0, BoxHard = 1, Harmonic = 2 }
 
 /// <summary>Parámetros estructurales (su cambio reinicia el motor).</summary>
 public sealed record SimSettings(
     GeometryKind Geometry, int Dim, int AnisoX, int AnisoY, int AnisoZ,
-    EngineMode Mode, double N, double Tol, double Gamma, bool Bosonic, ulong Seed, double A_s = 0.005)
+    EngineMode Mode, double N, double Tol, double Gamma, bool Bosonic, ulong Seed, double A_s = 0.005,
+    double Damping = 0.05)
 {
     public BecParams ToParams(double tau) => new()
     {
         Geometry = (int)Geometry, Dim = Dim, AnisoX = AnisoX, AnisoY = AnisoY, AnisoZ = AnisoZ,
         Mode = (int)Mode, N = N, Tau = tau, Gamma = Gamma, Tol = Tol, Seed = Seed, Bosonic = Bosonic ? 1 : 0, A_s = A_s,
+        Damping = Damping,
     };
+
+    /// <summary>Modos de campo clásico (Monte Carlo o SGPE).</summary>
+    public bool IsField => Mode is EngineMode.ClassicalField or EngineMode.GrossPitaevskii;
 
     public static SimSettings Default => new(GeometryKind.Harmonic, 2, 1, 1, 1, EngineMode.MasterEquation,
                                              5000, 1e-14, 1.0, true, 20261124);
@@ -188,6 +193,9 @@ public sealed class SimulationController : IDisposable
                         EngineMode.Metropolis => 3_000_000,
                         EngineMode.MasterEquation => 20_000,
                         EngineMode.Gillespie => 3_000_000,
+                        // modos de campo: ~50 ms por paso para que el render alcance el cerrojo
+                        EngineMode.ClassicalField => 600_000,      // actualizaciones de sitio por paso
+                        EngineMode.GrossPitaevskii => 1_000_000,   // subpasos × sitios por paso
                         _ => 0,
                     };
                     double[] obs;
@@ -251,7 +259,7 @@ public sealed class SimulationController : IDisposable
                     // reinicia el estado inicial a la temperatura correcta T = (T/T_c)·T_c(N)
                     _engine.SetTemperature(Ratio * TauC);
                     if (s.Mode is EngineMode.Metropolis or EngineMode.MasterEquation or EngineMode.CanonicalSampling
-                        or EngineMode.Gillespie)
+                        or EngineMode.Gillespie or EngineMode.ClassicalField or EngineMode.GrossPitaevskii)
                         _engine.Reset();
                     History.Clear();
                 }

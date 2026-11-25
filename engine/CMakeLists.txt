@@ -21,6 +21,9 @@ set(BEC_SOURCES
     src/master_equation.cpp
     src/gillespie.cpp
     src/hartree_fock.cpp
+    src/bkt2d.cpp
+    src/fft.cpp
+    src/classical_field.cpp
     src/thermo_limit.cpp
     src/simulation.cpp
     src/bec_api.cpp

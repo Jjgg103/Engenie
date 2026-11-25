@@ -28,12 +28,14 @@ public static class ObservableCatalog
             [Obs.Eta0] = Obs.Eta0TL,
             [Obs.EPerN] = Obs.EPerNTL,
             [Obs.CvPerN] = Obs.CPerNTL,
+            [Obs.Psd] = Obs.PsdC,
         };
         var order = new[]
         {
             Obs.Tau, Obs.TOverTc, Obs.Eta0, Obs.N0, Obs.Nex, Obs.Mu, Obs.Alpha, Obs.Z,
             Obs.E, Obs.EPerN, Obs.S, Obs.SPerN, Obs.F, Obs.P, Obs.Cv, Obs.CvPerN,
-            Obs.KappaT, Obs.DmuDT, Obs.VarN0, Obs.DN0, Obs.DN0Rel, Obs.MeanCycle, Obs.PiLong,
+            Obs.KappaT, Obs.DmuDT, Obs.VarN0, Obs.DN0, Obs.DN0Rel, Obs.NsFrac, Obs.Nk0, Obs.Psd, Obs.PsdC,
+            Obs.Vortices, Obs.TauBKT, Obs.MeanCycle, Obs.PiLong,
             Obs.ChiMB0, Obs.Acceptance, Obs.SumCheck, Obs.Eta0TL, Obs.EPerNTL, Obs.CPerNTL,
             Obs.TauC, Obs.TauCInf, Obs.Levels, Obs.Time,
         };

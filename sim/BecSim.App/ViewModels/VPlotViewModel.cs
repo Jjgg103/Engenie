@@ -103,7 +103,8 @@ public sealed partial class VPlotViewModel : ObservableObject
                 var st = _c.Settings;
                 bool can = st.N <= 20000 && (st.Mode is EngineMode.Canonical or EngineMode.CanonicalSampling ||
                                              (st.Mode is EngineMode.Metropolis or EngineMode.Gillespie && st.N <= 3000));
-                string kind = st.Mode == EngineMode.HartreeFock ? "Hartree–Fock" : can ? "canónico exacto" : "gran canónico";
+                string kind = st.Mode >= EngineMode.HartreeFock ? (st.Dim == 2 ? "modelo BKT (LDA)" : "Hartree–Fock")
+                            : can ? "canónico exacto" : "gran canónico";
                 list.Add(new PlotSeries($"Equilibrio ({kind})", ex, ey, Eq, Thickness: 1.4));
             }
         }
@@ -159,6 +160,8 @@ public sealed partial class VPlotViewModel : ObservableObject
     {
         EngineMode.Metropolis => "barridos MC",
         EngineMode.MasterEquation or EngineMode.Gillespie => "1/Γ",
+        EngineMode.ClassicalField => "barridos MC",
+        EngineMode.GrossPitaevskii => _c.Settings.Geometry == GeometryKind.Harmonic ? "1/ω̄" : "ħ/ε_u",
         _ => "pasos",
     };
 

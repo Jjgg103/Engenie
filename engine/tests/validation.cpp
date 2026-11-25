@@ -1,5 +1,7 @@
 // Pruebas de validación del motor (sección 11 del modelo): V1–V8 y comprobaciones adicionales.
+#include "bec/bkt2d.hpp"
 #include "bec/canonical.hpp"
+#include "bec/classical_field.hpp"
 #include "bec/gillespie.hpp"
 #include "bec/hartree_fock.hpp"
 #include "bec/grand_canonical.hpp"
@@ -342,6 +344,184 @@ int main() {
             if (solveHartreeFockTrap(3, N6, m, g6).N0 > 1e-5 * N6) lo = m; else hi = m;
         }
         checkRel("trampa HF: δT_c/T_c ≈ −1.33 (a_s/a_ho) N^{1/6}", 0.5 * (lo + hi) / tcI - 1.0, hfTrapTcShift(a6, N6), 0.2);
+    }
+
+    std::printf("\n=== 2D con interacción: modelo BKT (Prokof'ev–Svistunov) ===\n");
+    {
+        const double gt = 0.1;
+        BKTEquationOfState eos(gt);
+        checkRel("EOS: D(X_c) = ln(380/g̃)", eos.D(eos.Xc()), std::log(380.0 / gt), 1e-9);
+        checkRel("EOS: X_c = (g̃/π) ln(13.2/g̃)", eos.Xc(), gt / kPi * std::log(13.2 / gt), 1e-12);
+        checkRel("EOS: continuidad de D en X_c (rama superfluida)", eos.D(eos.Xc() * (1 + 1e-9)), eos.Dc(), 1e-6);
+        checkRel("EOS: régimen clásico D → e^X (X = −20)", eos.D(-20.0), std::exp(-20.0), 1e-6);
+        checkRel("EOS: D = −ln(1 − e^{X − g̃D/π}) lejos de X_c (X = −2)", eos.D(-2.0), eos.DHF(-2.0), 1e-6);
+        checkRel("EOS: salto universal n_s λ² = 4 en X_c⁺", eos.Ds(eos.Xc() * (1 + 1e-9)), 4.0, 1e-6);
+        {   // P(X) = ∫ D dX: derivada numérica
+            const double X = 0.3 * eos.Xc(), h = 1e-5, hn = 2e-3;   // tabla con paso ≈ 4·10⁻⁴
+            checkRel("EOS: dP/dX = D (normal)", (eos.P(X + hn) - eos.P(X - hn)) / (2 * hn), eos.D(X), 2e-4);
+            const double Y = 2.0 * eos.Xc();
+            checkRel("EOS: dP/dX = D (superfluida)", (eos.P(Y + h) - eos.P(Y - h)) / (2 * h), eos.D(Y), 1e-6);
+            checkRel("EOS: dQ/dX = X·D", (eos.Q(Y + h) - eos.Q(Y - h)) / (2 * h), Y * eos.D(Y), 1e-6);
+        }
+        // trampa 2D (LDA)
+        const double N = 5000;
+        const double tb = bktCriticalTau(eos, Geometry::Harmonic, N);
+        HFTrapProfile prof;
+        const auto c = solveBKTTrap(eos, N, tb, &prof);
+        checkRel("trampa: en τ_BKT el centro alcanza D_c", c.D0, eos.Dc(), 1e-6);
+        const auto b = solveBKTTrap(eos, N, 0.7 * tb, &prof);
+        double Nint = 0, Nsint = 0;
+        for (size_t k = 0; k < prof.n0.size(); ++k) {
+            const double u = (k + 0.5) * prof.du, w = 2 * kPi * u * prof.du;
+            Nint += (prof.n0[k] + prof.nth[k]) * w;
+            Nsint += prof.n0[k] * w;
+        }
+        checkRel("trampa: ∫ n d²r del perfil = N (N = τ² P(μ/τ))", Nint, N, 2e-3);
+        checkRel("trampa: ∫ n_s d²r = N_s", Nsint, b.Ns, 5e-3);
+        checkRel("trampa: F = E − TS", b.st.F, b.st.E - 0.7 * tb * b.st.S, 1e-10);
+        check(solveBKTTrap(eos, N, 1.01 * tb).Ns == 0.0 && b.Ns > 0.1 * N,
+              "trampa: N_s = 0 por encima de τ_BKT y > 0 por debajo", b.Ns / N, 0.0);
+        const double tIdeal = std::sqrt(6.0 * N) / kPi;
+        check(tb < tIdeal, "trampa: τ_BKT < τ_c del gas ideal (√(6N)/π)", tb, tIdeal);
+        // caja 2D
+        const double tbb = bktCriticalTau(eos, Geometry::BoxPeriodic, N);
+        checkRel("caja: N λ² = D_c en τ_BKT (λ² = 1/(πτ))", solveBKTBox(eos, N, tbb, 0.0).D0, eos.Dc(), 1e-12);
+        const auto bb = solveBKTBox(eos, N, 0.9 * tbb, 0.0);
+        check(bb.Ns / N >= 4.0 / bb.D0 - 1e-12, "caja: n_s λ² ≥ 4 por debajo de τ_BKT", bb.Ns / N * bb.D0, 4.0);
+        // modo 6 en 2D a través de Simulation
+        BecParams p{};
+        p.geometry = 2; p.dim = 2; p.aniso_x = p.aniso_y = p.aniso_z = 1; p.mode = 6; p.N = N; p.tau = 1;
+        p.gamma = 1; p.tol = 1e-14; p.seed = 1; p.a_s = gt / std::sqrt(8 * kPi);
+        Simulation sim(p);
+        checkRel("Simulation (modo 6, 2D): τ_c de referencia = τ_BKT", sim.criticalTau(), tb, 1e-9);
+        sim.setTemperature(0.7 * tb);
+        sim.step(0, 0);
+        checkRel("Simulation (modo 6, 2D): fracción superfluida", sim.observables()[BEC_OBS_NS_FRAC], b.Ns / N, 1e-9);
+    }
+
+    std::printf("\n=== Campo clásico en red (Monte Carlo y SGPE) ===\n");
+    {
+        // descomposición analítica de la integral de Rayleigh–Jeans frente a la suma directa en la red
+        const double hb = 1.0 / (2 * kPi * kPi);
+        auto boxField = [&](int d, int M, double gt, double r, double mu_over_T, uint64_t seed, ClassicalField& cf,
+                            std::mt19937_64& rng) {
+            const double a = 1.0 / M, J = hb / (2 * a * a), tau = J / r;
+            ClassicalFieldSetup s;
+            s.geometry = Geometry::BoxPeriodic; s.dim = d; s.N = 0; s.hbar2m = hb; s.tauRef = tau; s.forceM = M;
+            s.g = d == 2 ? gt * hb : gt;   // 2D: g = g̃ ħ²/m
+            s.muGuess = mu_over_T * tau;
+            rng.seed(seed);
+            cf.initialize(s, tau, rng);
+            cf.setFeedback(false);
+            cf.setMu(mu_over_T * tau);
+            cf.seed(rng);
+            return tau;
+        };
+        {
+            ClassicalField cf; std::mt19937_64 rng;
+            boxField(2, 32, 0.0, 0.25, -0.05, 1, cf, rng);
+            const int G = 2048; double s = 0;
+            for (int i = 0; i < G; ++i) {
+                const double ci = 2 * (1 - std::cos(2 * kPi * i / G));
+                for (int j = 0; j < G; ++j) s += 1.0 / (0.25 * (ci + 2 * (1 - std::cos(2 * kPi * j / G))) + 0.05);
+            }
+            checkRel("RJ en red 2D: I_sing + I_reg = (1/M²) Σ_k 1/(r e(k) − x)", cf.rjCell(-0.05), s / (double(G) * G), 2e-3);
+            checkRel("UV 2D: n_UV + n_RJ = n_BE = −ln(1 − e^x)/(4πr)", cf.uvCell(-0.05) + cf.rjCell(-0.05),
+                     -std::log(-std::expm1(-0.05)) / (4 * kPi * 0.25), 1e-10);
+            check(std::isfinite(cf.uvCell(0.0)) && std::fabs(cf.uvCell(-1e-10) - cf.uvCell(0.0)) < 1e-6,
+                  "UV 2D: n_UV finita y continua en x → 0 (divergencias IR canceladas)", cf.uvCell(0.0), cf.uvCell(-1e-10));
+        }
+        {   // gas ideal: campo clásico + corrección = Bose–Einstein (2D y 3D)
+            ClassicalField cf; std::mt19937_64 rng;
+            boxField(2, 32, 0.0, 0.25, -0.5, 2, cf, rng);
+            double D = 0; const int K = 1500;
+            for (int i = 0; i < 300; ++i) cf.sweep(rng);
+            for (int i = 0; i < K; ++i) { cf.sweep(rng); cf.measureFull(); D += cf.measures().psdMean; }
+            checkRel("campo clásico ideal 2D + UV: n λ² = −ln(1 − e^{μ/T})", D / K, -std::log(-std::expm1(-0.5)), 0.03);
+            ClassicalField c3; std::mt19937_64 r3;
+            boxField(3, 16, 0.0, 0.25, -0.5, 3, c3, r3);
+            double D3 = 0;
+            for (int i = 0; i < 300; ++i) c3.sweep(r3);
+            for (int i = 0; i < K; ++i) { c3.sweep(r3); c3.measureFull(); D3 += c3.measures().psdMean; }
+            checkRel("campo clásico ideal 3D + UV: n λ³ = g_{3/2}(e^{μ/T})", D3 / K, polylog(1.5, std::exp(-0.5)), 0.03);
+        }
+        {   // punto crítico BKT de Prokof'ev–Svistunov y salto de la densidad superfluida
+            const double gt = 0.1;
+            BKTEquationOfState eos(gt);
+            const double fr[3] = {0.7, 1.0, 1.3};
+            double D[3], ns[3];
+            for (int k = 0; k < 3; ++k) {
+                ClassicalField cf; std::mt19937_64 rng;
+                boxField(2, 32, gt, 0.25, fr[k] * eos.Xc(), 10 + k, cf, rng);
+                for (int i = 0; i < 1500; ++i) cf.sweep(rng);
+                D[k] = 0; ns[k] = 0;
+                const int K = 2500;
+                for (int i = 0; i < K; ++i) {
+                    cf.sweep(rng);
+                    if (i % 5 == 0) { cf.measureFull(); D[k] += 5.0 * cf.measures().psdMean / K; ns[k] += 5.0 * cf.measures().nsPsd / K; }
+                }
+            }
+            std::printf("       g̃ = 0.1, red 32²: n λ² = %.3f / %.3f / %.3f,  n_s λ² = %.2f / %.2f / %.2f  (μ/μ_c = 0.7, 1, 1.3)\n",
+                        D[0], D[1], D[2], ns[0], ns[1], ns[2]);
+            checkRel("campo clásico 2D en μ_c: n λ² = ln(380/g̃) (PRS 2001)", D[1], eos.Dc(), 0.05);
+            checkRel("campo clásico 2D: EOS BKT en μ = 0.7 μ_c", D[0], eos.D(0.7 * eos.Xc()), 0.08);
+            checkRel("campo clásico 2D: EOS BKT en μ = 1.3 μ_c", D[2], eos.D(1.3 * eos.Xc()), 0.05);
+            check(ns[0] < 4.0 && ns[2] > 4.0, "campo clásico 2D: n_s λ² cruza 4 (Nelson–Kosterlitz) entre 0.7 μ_c y 1.3 μ_c",
+                  ns[2], 4.0);
+        }
+        {   // Gross–Pitaevskii pura (γ = 0) conserva N; SGPE (γ > 0) muestrea el mismo equilibrio que el MC
+            ClassicalField cf; std::mt19937_64 rng;
+            boxField(2, 32, 0.1, 0.25, 1.3 * BKTEquationOfState(0.1).Xc(), 20, cf, rng);
+            for (int i = 0; i < 1000; ++i) cf.sweep(rng);
+            double nMC = 0;
+            for (int i = 0; i < 1000; ++i) { cf.sweep(rng); nMC += cf.measures().Ncl / 1000; }
+            const double n0 = cf.measures().Ncl;
+            const double dtK = 0.5 / (8.0 * cf.J());
+            cf.measureFull();
+            const double E0 = cf.measures().E;
+            for (int k = 0; k < 50; ++k) cf.evolve(20 * dtK, 0.0, 0, rng);
+            checkRel("GPE (γ = 0): N conservado por el paso partido", cf.measures().Ncl, n0, 1e-10);
+            cf.measureFull();
+            checkRel("GPE (γ = 0): energía conservada (n_UV congelada)", cf.measures().E, E0, 0.01);
+            double nSG = 0; const int K = 400;
+            for (int i = 0; i < K; ++i) { cf.evolve(20 * dtK, 0.1, 0, rng); nSG += cf.measures().Ncl / K; }
+            checkRel("SGPE (γ = 0.1): ⟨N⟩ estacionario = Monte Carlo a igual μ", nSG, nMC, 0.04);
+        }
+        {   // trampa 2D: campo clásico (μ por realimentación) frente al modelo BKT de densidad local
+            const double N = 3000, as = 0.02;
+            SystemConfig c2 = cfgOf(Geometry::Harmonic, 2);
+            BKTEquationOfState eos(bktGtilde(c2, as));
+            const double tb = bktCriticalTau(eos, Geometry::Harmonic, N);
+            const auto lda = solveBKTTrap(eos, N, 0.7 * tb);
+            ClassicalFieldSetup s;
+            s.geometry = Geometry::Harmonic; s.dim = 2; s.N = N; s.g = hfCoupling(c2, as); s.hbar2m = 1;
+            s.tauRef = std::sqrt(6 * N) / kPi; s.muGuess = thomasFermiMu(2, N, s.g); s.maxM = 128;
+            std::mt19937_64 rng(30);
+            ClassicalField cf;
+            cf.initialize(s, 0.7 * tb, rng);
+            cf.setMu(lda.st.mu); cf.seed(rng);
+            for (int i = 0; i < 800; ++i) cf.sweep(rng);
+            double mu = 0, Nt = 0; const int K = 800;
+            for (int i = 0; i < K; ++i) { cf.sweep(rng); mu += cf.mu() / K; Nt += cf.measures().Ntot / K; }
+            checkRel("trampa 2D: realimentación ⟨N⟩ = N", Nt, N, 0.03);
+            checkRel("trampa 2D: μ del campo clásico ≈ μ del modelo BKT (LDA)", mu, lda.st.mu, 0.1);
+        }
+        {   // modos 7 y 8 a través de la API
+            for (int mode : {7, 8}) {
+                BecParams p{};
+                p.geometry = 0; p.dim = 3; p.aniso_x = p.aniso_y = p.aniso_z = 1; p.mode = mode; p.N = 5000; p.tau = 1;
+                p.gamma = 1; p.tol = 1e-14; p.seed = 5; p.a_s = 0.005; p.damping = 0.1;
+                Simulation sim(p);
+                sim.setTemperature(0.5 * sim.criticalTau());
+                sim.reset();
+                for (int k = 0; k < 60; ++k) sim.step(mode == 7 ? 10.0 : 0.02, 0);
+                const auto& o = sim.observables();
+                const std::string tag = std::string("modo ") + std::to_string(mode) + " (caja 3D, T = 0.5 T_c)";
+                check(o[BEC_OBS_ETA0] > 0.4 && o[BEC_OBS_ETA0] < 0.95 && std::fabs(o[BEC_OBS_SUM_CHECK]) < 0.1 * p.N,
+                      tag + ": condensado k = 0 y ⟨N⟩ = N", o[BEC_OBS_ETA0], 1.0 - std::pow(0.5, 1.5));
+                check(o[BEC_OBS_NS_FRAC] > 0.3, tag + ": superfluido (helicidad) n_s/n > 0.3", o[BEC_OBS_NS_FRAC], 0.3);
+            }
+        }
     }
 
     std::printf("\n=== Límite termodinámico ===\n");

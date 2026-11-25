@@ -2,7 +2,9 @@
 // Orquestador del motor: mantiene el espectro, el modo de simulación activo,
 // los observables (sección 9) y genera las imágenes de la capa 2D.
 #include "bec/bec_api.h"
+#include "bec/bkt2d.hpp"
 #include "bec/canonical.hpp"
+#include "bec/classical_field.hpp"
 #include "bec/gillespie.hpp"
 #include "bec/grand_canonical.hpp"
 #include "bec/hartree_fock.hpp"
@@ -55,6 +57,16 @@ private:
     std::vector<float> tmp2D_;
     const std::unordered_map<uint64_t, int>* occupancyMap() const;
     void computeHartreeFock();
+    void fitEffectiveOccupations(double N0, double Nex);
+    bool fieldMode() const { return mode_ == Mode::ClassicalField || mode_ == Mode::GrossPitaevskii; }
+    void initField();
+    void refreshFieldDisplay();
+    int renderField(int view, int slice3d, double zoom, float* buf, int cap, BecImageInfo& info);
+    int volumeField(int view, double zoom, int maxRes, float* buf, int cap, BecVolumeInfo& info);
+    double fieldDensity(size_t i) const;
+    double modelMu(double tau);
+    double trapMuTable(double tau, double g);
+    std::vector<double> muTab_;
     double hfDensity(double u) const;          // n₀ + n_th en la coordenada escalada u (trampa)
     double hfColumn(double rho) const;         // ∫ n dz sobre la columna (3D, coordenada escalada)
     int canonicalN() const;
@@ -78,6 +90,11 @@ private:
     GillespieSampler gil_;
     double gilTau_ = -1;
     HFState hf_;
+    std::unique_ptr<BKTEquationOfState> eos_;   // d = 2, modos 6–8
+    BKTState bkt_;
+    ClassicalField cf_;
+    double cfCarry_ = 0, tauIdeal_ = 1;
+    std::vector<double> cfOcc_;
     HFTrapProfile hfProf_;
     std::vector<double> hfF_, hfCol_;
     double hfTau_ = -1, hfColDr_ = 0;

@@ -30,7 +30,8 @@ typedef struct BecParams {
     int32_t aniso_y;
     int32_t aniso_z;
     int32_t mode;       /* 0 GC, 1 canónico, 2 muestreo canónico, 3 Metropolis, 4 ecuación maestra,
-                           5 Gillespie, 6 Hartree–Fock */
+                           5 Gillespie, 6 Hartree–Fock (2D: modelo BKT), 7 campo clásico (Monte Carlo),
+                           8 Gross–Pitaevskii estocástica */
     double N;           /* número de partículas */
     double tau;         /* τ = k_B T / ε */
     double gamma;       /* Γ de la ecuación maestra */
@@ -38,13 +39,15 @@ typedef struct BecParams {
     uint64_t seed;
     int32_t bosonic;    /* Metropolis: 1 bosones, 0 Maxwell–Boltzmann */
     int32_t reserved;
-    double a_s;         /* longitud de dispersión (Hartree–Fock): en L (caja) o a_ho (trampa) */
+    double a_s;         /* longitud de dispersión (modos 6–8): en L (caja) o a_ho (trampa) */
+    double damping;     /* γ de la SGPE (modo 8); 0 = Gross–Pitaevskii pura */
 } BecParams;
 
 typedef struct BecImageInfo {
     int32_t width;
     int32_t height;
-    int32_t kind;       /* 0 estados (n_x,n_y), 1 momentos en red (k), 2 densidad espacial, 3 momentos continuos */
+    int32_t kind;       /* 0 estados (n_x,n_y), 1 momentos en red (k), 2 densidad espacial, 3 momentos continuos,
+                           4 fase arg ψ ∈ [0, 2π] (modos de campo) */
     int32_t projected;  /* 1 si es proyección (columna) de un sistema 3D */
     double xmin, xmax, ymin, ymax;
     double vmin;        /* mínimo positivo */
@@ -67,6 +70,7 @@ enum {
     BEC_OBS_VAR_N0, BEC_OBS_DN0, BEC_OBS_DN0_REL, BEC_OBS_MEAN_CYCLE, BEC_OBS_PI_LONG,
     BEC_OBS_ETA0_TL, BEC_OBS_E_PER_N_TL, BEC_OBS_C_PER_N_TL, BEC_OBS_TAU_C, BEC_OBS_TAU_C_INF,
     BEC_OBS_ACCEPTANCE, BEC_OBS_SUM_CHECK, BEC_OBS_CHI_MB0, BEC_OBS_LEVELS,
+    BEC_OBS_NS_FRAC, BEC_OBS_NK0, BEC_OBS_PSD, BEC_OBS_PSD_C, BEC_OBS_TAU_BKT, BEC_OBS_VORTICES,
     BEC_OBS_COUNT
 };
 

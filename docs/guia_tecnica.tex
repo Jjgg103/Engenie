@@ -95,7 +95,7 @@
 
 \begin{nota}[Cómo usar esta guía]
 La guía está pensada para leerse con el código abierto al lado. Las referencias del tipo
-\lin{simulation.cpp}{217} indican archivo y línea en el commit \texttt{64f5b4a};
+\lin{simulation.cpp}{293} indican archivo y línea en el commit \texttt{64f5b4a};
 si el código cambia, búscalas por el nombre de la función.
 
 \begin{itemize}
@@ -143,7 +143,7 @@ Interfaz & Avalonia 11.3 (XAML), MVVM Toolkit & \archivo{Views}, \archivo{ViewMo
 \end{tabular}
 \end{table}
 
-Los siete modos del motor (\texttt{BecParams.mode}):
+Los nueve modos del motor (\texttt{BecParams.mode}):
 
 \begin{table}[H]
 \centering
@@ -158,7 +158,12 @@ N.º & Modo & Qué hace un paso & Unidad de $t$ \\
 3 & Metropolis & $dt\cdot N$ movimientos (como mucho el presupuesto) & barridos \\
 4 & Ecuación maestra & Integra $dt$ con subpasos exponenciales & $1/\Gamma$ \\
 5 & Gillespie & Eventos hasta completar $dt$ (o el presupuesto) & $1/\Gamma$ \\
-6 & Hartree–Fock & Nada si $T$ no cambia; si cambia, autoconsistencia & pasos \\
+6 & Hartree–Fock / BKT 2D & Nada si $T$ no cambia; si cambia, autoconsistencia (3D) o
+  ecuación de estado BKT (2D) & pasos \\
+7 & Campo clásico (MC) & $dt$ barridos Metropolis + racimos de Wolff del campo $\psi$ (como mucho el
+  presupuesto en actualizaciones de sitio) & barridos \\
+8 & Gross–Pitaevskii estocástica & Integra $dt$ con el paso partido y FFT (como mucho el presupuesto en
+  subpasos $\times$ sitios) & $1/\bar\omega$ o $\hbar/\varepsilon_u$ \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -183,7 +188,7 @@ N.º & Modo & Qué hace un paso & Unidad de $t$ \\
 \node[caja, fill=green!8, below=1.0cm of ctrl] (interop) {\textbf{BecEngine / BecNative}\\P/Invoke};
 \node[caja, fill=orange!10, below=1.0cm of interop] (api) {\textbf{libbecengine.so}\\API C (\texttt{bec\_api.h})};
 \node[caja, fill=orange!18, right=1.6cm of api] (sim) {\textbf{Simulation}\\modo activo, observables,\\imágenes y volúmenes};
-\node[caja, fill=orange!8, above=1.0cm of sim, xshift=1.0cm] (mods) {\textbf{Módulos físicos}\\spectrum, grand\_canonical,\\canonical, metropolis,\\master\_equation, gillespie,\\hartree\_fock, thermo\_limit};
+\node[caja, fill=orange!8, above=1.0cm of sim, xshift=1.0cm] (mods) {\textbf{Módulos físicos}\\spectrum, grand\_canonical,\\canonical, metropolis,\\master\_equation, gillespie,\\hartree\_fock, bkt2d, fft,\\classical\_field, thermo\_limit};
 
 \draw[flecha] (views) -- node[etq, left]{enlaces} (vm);
 \draw[flecha] (vm) -- node[etq, above]{ajustes, $T/T_c$} (ctrl);
@@ -215,14 +220,17 @@ Principios de diseño que conviene mantener:
     escriben si no cabe: C\# llama una vez con \texttt{null} y otra con el buffer.
   \item \textbf{Por niveles, no por estados.} Todos los espectros son $\Delta = u(s-s_0)$ con $s$
     entero; la termodinámica trabaja con $(\Delta_l, g_l)$. Solo Metropolis y Gillespie guardan
-    estados individuales (en un \texttt{unordered\_map} de claves de 21 bits por eje).
+    estados individuales (en un \texttt{unordered\_map} de claves de 21 bits por eje). Los modos de
+    campo (7 y 8) son la excepción: guardan un campo complejo $\psi$ en una red de $M^d$ celdas.
   \item \textbf{Un solo hilo toca el motor.} El motor no es seguro entre hilos.
     \clase{SimulationController} lo serializa con \texttt{\_engineGate}; la interfaz usa
     \texttt{Monitor.TryEnter} con 3\,ms de espera y, si el motor está ocupado, se salta ese
     fotograma en lugar de bloquearse.
   \item \textbf{Cambios estructurales reinician; la temperatura no.} Cambiar geometría, dimensión,
-    anisotropía, modo, $N$, $\delta_\mathrm{tol}$, semilla o (en Hartree–Fock) $a_s$ reinicia el
-    estado (\lin{simulation.cpp}{60}). La temperatura y $\Gamma$ se cambian en caliente.
+    anisotropía, modo, $N$, $\delta_\mathrm{tol}$, semilla o (en los modos 6--8) $a_s$ reinicia el
+    estado (\lin{simulation.cpp}{67}). La temperatura, $\Gamma$ y el amortiguamiento $\gamma$ de la
+    SGPE se cambian en caliente; en los modos de campo, un cambio de temperatura desplaza además $\mu$
+    lo que predice el modelo de equilibrio (\metodo{modelMu}, \lin{simulation.cpp}{107}).
   \item \textbf{La GPU es opcional.} Si OpenGL falla, \clase{Layer3D} traza los rayos en CPU con
     los mismos algoritmos; la interfaz lo indica («render: GPU/CPU»).
 \end{enumerate}
@@ -239,8 +247,9 @@ Engenie/
 ├── engine/                      motor C++ (abrir esta carpeta en CLion)
 │   ├── CMakeLists.txt           bec_core (estática), becengine (compartida), pruebas, CLI
 │   ├── include/bec/             cabeceras públicas (bec_api.h y módulos)
-│   ├── src/                     implementación (11 archivos, ~2700 líneas)
-│   ├── tests/validation.cpp     121 comprobaciones (V1–V8, dinámica, Gillespie, HF)
+│   ├── src/                     implementación (14 archivos, ~3900 líneas)
+│   ├── tests/validation.cpp     158 comprobaciones (V1–V8, dinámica, Gillespie, HF,
+│   │                            BKT 2D, campo clásico, SGPE)
 │   ├── apps/bec_cli.cpp         barrido de equilibrio en CSV
 │   └── build/                   salida de CMake (no versionar)
 └── sim/                         simulador C# (abrir BecSim.sln en Rider)
@@ -275,13 +284,13 @@ fuera del repositorio, en \archivo{\textasciitilde/.config/BecSim/ui.json}.
     \clase{SimulationController} con \texttt{SimSettings.Default} (trampa 2D, ecuación maestra,
     $N = 5000$), las dos capas, las lecturas de observables y carga el color guardado
     (\metodo{LoadColor}).
-  \item El controlador arranca su hilo (\metodo{Loop}, \lin{SimulationController.cs}{151}). En la
-    primera vuelta, \metodo{ApplyPending} (\lin{SimulationController.cs}{218}) crea el
+  \item El controlador arranca su hilo (\metodo{Loop}, \lin{SimulationController.cs}{156}). En la
+    primera vuelta, \metodo{ApplyPending} (\lin{SimulationController.cs}{226}) crea el
     \clase{BecEngine}. La primera llamada a P/Invoke dispara el resolvedor de
-    \clase{BecNative} (\lin{BecNative.cs}{68}), que busca \archivo{libbecengine.so} junto al
+    \clase{BecNative} (\lin{BecNative.cs}{69}), que busca \archivo{libbecengine.so} junto al
     ejecutable, en \texttt{BEC\_ENGINE\_PATH} y en \archivo{engine/build}.
   \item En C++, \texttt{bec\_create} construye una \clase{Simulation}: \metodo{setParams} \flecha{}
-    \metodo{reset} (\lin{simulation.cpp}{91}) construye el \clase{Spectrum}, calcula $\tau_c(N)$ con
+    \metodo{reset} (\lin{simulation.cpp}{138}) construye el \clase{Spectrum}, calcula $\tau_c(N)$ con
     \metodo{criticalTauFinite}, resuelve el gran canónico e inicializa el modo.
   \item Al abrirse la ventana se enlazan las capas a las vistas y arranca el temporizador de 30\,Hz
     (\lin{MainWindow.axaml.cs}{37}).
@@ -296,31 +305,33 @@ bloqueo a \texttt{SetTemperature}, \texttt{Step(dt, presupuesto)} y \texttt{GetO
 $dt$ es la velocidad del panel por el tiempo real transcurrido (como mucho 0.1\,s). El vector de
 observables se guarda en \clase{History} si la simulación está en marcha.
 
-En C++, \metodo{Simulation::step} (\lin{simulation.cpp}{217}):
+En C++, \metodo{Simulation::step} (\lin{simulation.cpp}{293}):
 \begin{enumerate}
   \item \metodo{updateEquilibrium} amplía el espectro hasta $\Lambda\tau$ y recalcula lo que dependa
-    de $T$ solo si $T$ cambió (gran canónico siempre; canónico en los modos 1--2; Hartree–Fock en el
-    modo 6).
+    de $T$ solo si $T$ cambió (gran canónico siempre; canónico en los modos 1--2; Hartree–Fock o el
+    modelo BKT en el modo 6).
   \item Avanza el modo activo (tabla de la sección~\ref{sec:general}).
-  \item \metodo{refreshDisplay} copia las ocupaciones por nivel que usan las imágenes.
-  \item \metodo{updateObservables} (\lin{simulation.cpp}{286}) llena el vector de observables; en los
+  \item \metodo{refreshDisplay} copia las ocupaciones por nivel que usan las imágenes; en los modos
+    de campo (\metodo{refreshFieldDisplay}) completa las medidas del campo y, en la caja periódica,
+    reparte $|\psi_k|^2$ por niveles.
+  \item \metodo{updateObservables} (\lin{simulation.cpp}{379}) llena el vector de observables; en los
     modos estocásticos actualiza también promedios móviles (ventana de $\approx200$ pasos) para $C_V$
     y $\avg{\delta N_0^2}$, y el histograma de $N_0$.
 \end{enumerate}
 
 \subsection{Mover la temperatura o iniciar una rampa}
 
-El deslizador está enlazado a \texttt{TRatio}; \metodo{OnTRatioChanged} (\lin{MainViewModel.cs}{268})
+El deslizador está enlazado a \texttt{TRatio}; \metodo{OnTRatioChanged} (\lin{MainViewModel.cs}{296})
 pone \texttt{Controller.Ratio}, que además cancela la rampa. \emph{Iniciar rampa}
-(\lin{MainViewModel.cs}{325}) llama a \metodo{StartRamp} del controlador
-(\lin{SimulationController.cs}{85}); el tiempo inicial de la rampa se fija en la siguiente vuelta del
+(\lin{MainViewModel.cs}{356}) llama a \metodo{StartRamp} del controlador
+(\lin{SimulationController.cs}{90}); el tiempo inicial de la rampa se fija en la siguiente vuelta del
 hilo con el tiempo de simulación actual. En cada tick de la interfaz, \metodo{Tick}
-(\lin{MainViewModel.cs}{365}) copia la razón del controlador al deslizador sin reenviarla
+(\lin{MainViewModel.cs}{396}) copia la razón del controlador al deslizador sin reenviarla
 (\texttt{\_suppress}).
 
 \subsection{Cambiar el sistema o el modo}
 
-Cada propiedad estructural del ViewModel llama a \metodo{ApplySettings} (\lin{MainViewModel.cs}{300}),
+Cada propiedad estructural del ViewModel llama a \metodo{ApplySettings} (\lin{MainViewModel.cs}{331}),
 que construye un \texttt{SimSettings} y lo deja en \texttt{\_pending}. En la siguiente vuelta,
 \metodo{ApplyPending} lo aplica dentro del bloqueo: limita $N$ a 30\,000 en los modos canónicos, llama
 a \texttt{SetParams} y, si hubo reinicio, lee el nuevo $\tau_c$, fija la temperatura con él y
@@ -331,13 +342,17 @@ Gillespie), para que partan de la temperatura correcta. Después borra el histor
 
 \metodo{OnTick} \flecha{} \metodo{Layer2D.Update} (\lin{Layer2D.cs}{31}) \flecha{}
 \metodo{TryRender}, que llama a \texttt{bec\_render} dos veces (tamaño, datos). En C++,
-\metodo{Simulation::render} (\lin{simulation.cpp}{436}) elige:
+\metodo{Simulation::render} (\lin{simulation.cpp}{558}) elige:
 \begin{itemize}
-  \item vista 0 (estados) o momentos en la caja: \metodo{renderLattice} (\lin{simulation.cpp}{467}),
+  \item vista 0 (estados) o momentos en la caja: \metodo{renderLattice} (\lin{simulation.cpp}{590}),
     un píxel por estado; con Metropolis o Gillespie lee las ocupaciones reales de cada estado;
-  \item vista 1 en la trampa: \metodo{renderTrapContinuous} (\lin{simulation.cpp}{529}), gaussiana del
+  \item vista 1 en la trampa: \metodo{renderTrapContinuous} (\lin{simulation.cpp}{652}), gaussiana del
     condensado más perfil semiclásico de la nube, o el perfil LDA de Hartree–Fock;
-  \item vista 1 en la caja: \metodo{renderBoxSpatial} (\lin{simulation.cpp}{614}).
+  \item vista 1 en la caja: \metodo{renderBoxSpatial} (\lin{simulation.cpp}{737});
+  \item modos de campo (7 y 8): \metodo{renderField} (\lin{simulation.cpp}{1132}) dibuja la densidad
+    $|\psi|^2 + n_\mathrm{UV}$ (vista 1), la ocupación de los modos $|\psi_k|^2$ con $k = 0$ en el
+    centro (vista 2) y, en la vista 0, los estados $(n_x, n_y)$ en la caja periódica o la fase
+    $\arg\psi$ (\texttt{kind} 4) en la trampa y la caja dura, donde se ven los vórtices.
 \end{itemize}
 \clase{Layer2D} mapea los valores a la tabla de color activa (\clase{ColorScale}) en escala log o
 lineal y \clase{HeatmapView} dibuja la imagen, los ejes (en blanco) y la barra de color.
@@ -351,7 +366,7 @@ lineal y \clase{HeatmapView} dibuja la imagen, los ejes (en blanco) y la barra d
     $R^3$ (\metodo{volumeTrap}, \metodo{volumeBox} o \metodo{volumeLattice}); en sistemas 2D, el
     campo plano ($n_z = 1$) que se dibuja como relieve.
   \item \clase{Layer3D} normaliza cada vóxel (log o lineal), fija la caja normalizada y la base de la
-    cámara. Con GPU, \metodo{PrepareGpu} (\lin{Layer3D.cs}{197}) llena un \clase{GpuVolumeFrame}
+    cámara. Con GPU, \metodo{PrepareGpu} (\lin{Layer3D.cs}{198}) llena un \clase{GpuVolumeFrame}
     (textura RG16F) y, en modo columna, estima el máximo con 56$\times$56 rayos en CPU
     (\metodo{EstimateColumnMax}). Sin GPU, traza los rayos con \texttt{Parallel.For}
     (\metodo{RenderCloud}, \metodo{RenderProjection}, \metodo{RenderHeightfield}).
@@ -365,11 +380,11 @@ lineal y \clase{HeatmapView} dibuja la imagen, los ejes (en blanco) y la barra d
 
 \subsection{V-Plot}
 
-\metodo{OnOpenVPlot} (\lin{MainWindow.axaml.cs}{143}) abre una \clase{VPlotWindow} nueva con su
+\metodo{OnOpenVPlot} (\lin{MainWindow.axaml.cs}{154}) abre una \clase{VPlotWindow} nueva con su
 \clase{VPlotViewModel}; se pueden abrir varias. Un temporizador de 15\,Hz llama a \metodo{Refresh}
 (\lin{VPlotViewModel.cs}{70}), que solo reconstruye las series si cambió la versión del historial.
 Para las series temporales extrae dos columnas de \clase{History} (eje X: tiempo o $T/T_c$); con
-\emph{Curva de equilibrio}, \metodo{EnsureEquilibrium} (\lin{VPlotViewModel.cs}{165}) lanza una
+\emph{Curva de equilibrio}, \metodo{EnsureEquilibrium} (\lin{VPlotViewModel.cs}{168}) lanza una
 vez por configuración un \texttt{bec\_sweep} de 120 temperaturas en una tarea de fondo. Las
 distribuciones ($P(N_0)$, ocupación por nivel frente a Maxwell–Boltzmann, ciclos) se piden con
 \texttt{bec\_get\_distribution} en cada refresco.
@@ -377,7 +392,7 @@ distribuciones ($P(N_0)$, ocupación por nivel frente a Maxwell–Boltzmann, cic
 \subsection{Color de la escala}
 
 El botón de la esquina superior derecha abre un \texttt{Flyout} con colores rápidos, un
-\texttt{ColorView} y \emph{Restablecer}. \metodo{OnScaleColorChanged} (\lin{MainViewModel.cs}{154})
+\texttt{ColorView} y \emph{Restablecer}. \metodo{OnScaleColorChanged} (\lin{MainViewModel.cs}{157})
 llama a \metodo{ColorScale.SetFromColor} (\lin{ColorScale.cs}{40}), que genera una escala negro
 \flecha{} tono \flecha{} blanco con el tono elegido, o a \metodo{ColorScale.Reset} si el color es el
 rojo por defecto. \texttt{ColorScale.Version} aumenta y todos los consumidores (capa 2D, barras de
@@ -386,7 +401,7 @@ color, textura de la GPU) se actualizan en su siguiente fotograma. La elección 
 
 \subsection{Estimadores de \texorpdfstring{$T_c$}{Tc}}
 
-\metodo{EstimateTc} (\lin{MainViewModel.cs}{338}) llama, en una tarea de fondo, a
+\metodo{EstimateTc} (\lin{MainViewModel.cs}{369}) llama, en una tarea de fondo, a
 \texttt{bec\_estimate\_tc} con $N\le4000$, $c^* = 0.1$ y 121 temperaturas. En C++,
 \metodo{estimateTc} (\lin{thermo\_limit.cpp}{101}) hace un barrido canónico entre $0.3$ y
 $1.7\,\tau_c(N)$ y busca los cuatro estimadores con un vértice de parábola.
@@ -492,6 +507,52 @@ Auxiliares & \metodo{hfCoupling} (\lin{hartree\_fock.cpp}{10}), \metodo{thomasFe
   \metodo{hfTrapTcShift}; tablas de $g_{3/2}$, $g_2$, $g_{5/2}$ en $t = \sqrt{-\ln z}$. \\
 \end{ficha}
 
+\subsection{Modelo BKT en 2D (\archivo{bkt2d.cpp})}
+
+\begin{ficha}
+Papel & Sustituye a Hartree–Fock en el modo 6 cuando $d = 2$. Ecuación de estado local $D(X) = n\lambda^2$
+  con $X = \mu/\kB T$ y $\tilde g = mg/\hbar^2$ (\metodo{bktGtilde}, \lin{bkt2d.cpp}{121}). \\
+\clase{BKTEquationOfState} & Constructor (\lin{bkt2d.cpp}{8}): punto crítico de Prokof'ev–Svistunov
+  $D_c = \ln(380/\tilde g)$, $X_c = (\tilde g/\pi)\ln(13.2/\tilde g)$; tabla de la rama normal
+  ($D_\mathrm{HF}$ más la corrección de fluctuaciones de anchura $\tilde g/\pi$) en dos tramos
+  uniformes, con $P = \int D\,\mathrm dX$ y $Q = \int X D\,\mathrm dX$ acumuladas; por encima de
+  $X_c$, cuasi-condensado de Popov analítico. \metodo{D}, \metodo{Ds} (salto $0\to4$),
+  \metodo{P}, \metodo{Q}, \metodo{Ps} e inversas \metodo{XofD}, \metodo{XofP}. En la cola se
+  interpolan $\ln D$ y $\ln P$. \\
+Soluciones & \metodo{solveBKTBox} (\lin{bkt2d.cpp}{179}): $D = N/(\pi\tau)$, $E = PA$.
+  \metodo{solveBKTTrap} (\lin{bkt2d.cpp}{186}): $N = \tau^2P(\mu/\tau)$, $E = 2\avg V$ (virial),
+  perfil radial con $n_s$ y $n - n_s$. \metodo{bktCriticalTau} (\lin{bkt2d.cpp}{209}):
+  $\tau_\mathrm{BKT}$, que en 2D con interacción sustituye a $\tau_c(N)$ como referencia de $T/T_c$. \\
+\end{ficha}
+
+\subsection{Campo clásico y SGPE (\archivo{classical\_field.cpp}, \archivo{fft.cpp})}
+
+\begin{ficha}
+Papel & Campo complejo $\psi_i$ en una red $M^d$ ($M$ potencia de 2) con
+  $H - \mu N = \sum J|\psi_i-\psi_j|^2 + \sum(V_i + w_i - \mu)|\psi_i|^2 + \tfrac U2|\psi_i|^4$,
+  $J = \hbar^2/2ma^2$, $U = g/a^d$, $w_i = 2U n_{\mathrm{UV},i}$. Lo usan los modos 7 y 8. \\
+Red & \metodo{initialize} (\lin{classical\_field.cpp}{153}): paso $a$ tal que $J/\kB T_c\approx0.25$
+  (como mucho $M = 256$ en 2D y 64 en 3D); en la trampa la red cubre hasta $V = 10\,\kB T_c$ por eje; en la
+  caja dura las paredes son celdas inactivas ($\psi = 0$). \\
+Corrección UV & \metodo{uvCell} (\lin{classical\_field.cpp}{128}): $n_\mathrm{BE} - n_\mathrm{RJ}$ por celda;
+  la parte singular de Rayleigh–Jeans se integra analíticamente en la bola $|q|<\pi$ y el resto
+  (\clase{IregTable}, depende solo de $x/r$) se tabula una vez por dimensión. \metodo{refreshUV}
+  (\lin{classical\_field.cpp}{321}) usa la densidad suavizada en espacio (\metodo{smoothDensity}) y
+  tiempo. \metodo{uvEnergy} añade su energía. \\
+Monte Carlo & \metodo{sweep} (\lin{classical\_field.cpp}{432}): \metodo{metropolis} (paso adaptado a
+  aceptación 0.5), \metodo{wolff} (racimos de reflexión), corrección UV cada 2 barridos, medidas y
+  \metodo{feedbackStep} (\lin{classical\_field.cpp}{416}): $\Delta\mu = 0.03\,(N-\bar N)/\chi$ con
+  $\chi = \sum\rho^2/(\kB T + U\rho^2)$, limitado al 1\,\% de $\kB T + |\mu|$ por paso. \\
+SGPE & \metodo{evolve} (\lin{classical\_field.cpp}{442}): Strang con la parte local en dos medios pasos
+  y la cinética exacta en el espacio $k$ (\clase{FFTGrid}, radix 2); ruido de Ornstein–Uhlenbeck
+  exacto para la parte local; $\Delta t \le \min[0.5/(4dJ),\ 0.05/(U n_\mathrm{max})]$. Con $\gamma = 0$
+  la corrección UV queda congelada. \\
+Medidas & \metodo{measure} (\lin{classical\_field.cpp}{504}): promedios móviles de $|\psi|^2$ y
+  $|\psi|^4$, $N$, helicidad (caja periódica), y con \metodo{measureFull} energía, cuasi-condensado
+  (\metodo{qcCell}: fracción local promediada en el bloque $3^d$, umbral 0.3), $|\psi_{k=0}|^2$,
+  $n\lambda^d$ y vórtices por plaquetas. \\
+\end{ficha}
+
 \subsection{Límite termodinámico (\archivo{thermo\_limit.cpp})}
 
 \begin{ficha}
@@ -507,12 +568,14 @@ Funciones & \metodo{thermoLimitInfo} ($\gamma$, $C_\gamma\Gamma(\gamma)$, $\tau_
 \begin{ficha}
 Papel & Orquesta todo lo anterior detrás de la API C: parámetros, modo activo, observables,
   distribuciones, imágenes 2D y volúmenes 3D. \\
-Métodos & \metodo{setParams} (60), \metodo{reset} (91), \metodo{updateEquilibrium} (127),
-  \metodo{computeHartreeFock} (143), \metodo{step} (217), \metodo{refreshDisplay} (259),
-  \metodo{updateObservables} (286), \metodo{render} (436), \metodo{renderLattice} (467),
-  \metodo{renderTrapContinuous} (529), \metodo{renderBoxSpatial} (614), \metodo{renderVolume} (671),
-  \metodo{volumeLattice} (702), \metodo{volumeTrap} (756), \metodo{volumeBox} (838),
-  \metodo{distribution} (876), \metodo{equilibriumSweep} (925). \\
+Métodos & \metodo{setParams} (67), \metodo{setTemperature} (93), \metodo{modelMu} (107),
+  \metodo{reset} (138), \metodo{updateEquilibrium} (184), \metodo{computeHartreeFock} (200),
+  \metodo{fitEffectiveOccupations} (243), \metodo{step} (293), \metodo{refreshDisplay} (350),
+  \metodo{updateObservables} (379), \metodo{render} (558), \metodo{renderLattice} (590),
+  \metodo{renderTrapContinuous} (652), \metodo{renderBoxSpatial} (737), \metodo{renderVolume} (794),
+  \metodo{volumeLattice} (826), \metodo{volumeTrap} (880), \metodo{volumeBox} (962),
+  \metodo{distribution} (1000), \metodo{equilibriumSweep} (1049), \metodo{initField} (1074),
+  \metodo{refreshFieldDisplay} (1108), \metodo{renderField} (1132), \metodo{volumeField} (1223). \\
 Datos & \texttt{fDisplay\_}: ocupación por estado de cada nivel en el instante actual, sea del modo
   que sea; es lo que leen todas las imágenes salvo las de Metropolis y Gillespie en la red de estados,
   que usan \metodo{occupancyMap}. \\
@@ -531,11 +594,11 @@ bec\_create(p) / bec\_destroy(h) & Crea o destruye una simulación. \\
 bec\_set\_params(h, p) & Devuelve 1 si reinició el estado. \\
 bec\_set\_temperature(h, tau) & Cambia $\tau$ sin reiniciar. \\
 bec\_reset(h) & Reinicia el estado del modo actual. \\
-bec\_step(h, dt, budget) & Avanza; \texttt{budget} limita subpasos (EM), movimientos (MC) o eventos (Gillespie). \\
+bec\_step(h, dt, budget) & Avanza; \texttt{budget} limita subpasos (EM), movimientos (MC), eventos (Gillespie), actualizaciones de sitio (campo clásico) o subpasos $\times$ sitios (SGPE). \\
 bec\_get\_observables(h, out, n) & Copia hasta $n$ observables (índices \texttt{BEC\_OBS\_*}). \\
 bec\_observable\_\{key,name,unit\}(i) & Metadatos de cada observable (UTF-8). \\
-bec\_critical\_tau(h) & $\tau_c(N)$ del sistema actual. \\
-bec\_render(h, view, slice, zoom, buf, cap, \&info) & Imagen 2D; vista 0 estados, 1 espacial, 2 momentos. \\
+bec\_critical\_tau(h) & $\tau_c(N)$ del sistema actual ($\tau_\mathrm{BKT}$ en 2D con los modos 6--8). \\
+bec\_render(h, view, slice, zoom, buf, cap, \&info) & Imagen 2D; vista 0 estados (o fase, \texttt{kind} 4, en los modos de campo fuera de la caja periódica), 1 espacial, 2 momentos. \\
 bec\_render\_volume(h, view, zoom, maxRes, buf, cap, \&info) & Volumen 3D o campo 2D ($n_z = 1$). Índice $(i_z n_y + i_y)n_x + i_x$, $y$ hacia arriba. \\
 bec\_get\_distribution(h, which, x, y, cap) & 0: $P(N_0)$; 1: $g_l\avg{n_l}$; 2: $P_N(\ell)$; 3: ocupación MB. \\
 bec\_sweep(p, tau0, tau1, n, out) & Curva de equilibrio ($n\times$\texttt{BEC\_OBS\_COUNT} valores). \\
@@ -547,14 +610,17 @@ bec\_last\_error() & Mensaje de la última excepción capturada en el hilo. \\
 \texttt{BecParams} (en este orden, con su espejo en \lin{BecNative.cs}{8}): \texttt{geometry},
 \texttt{dim}, \texttt{aniso\_x/y/z}, \texttt{mode} (\texttt{int32}); \texttt{N}, \texttt{tau},
 \texttt{gamma}, \texttt{tol} (\texttt{double}); \texttt{seed} (\texttt{uint64}); \texttt{bosonic},
-\texttt{reserved} (\texttt{int32}); \texttt{a\_s} (\texttt{double}).
+\texttt{reserved} (\texttt{int32}); \texttt{a\_s}, \texttt{damping} (\texttt{double}).
 
-Los 33 observables (\lin{bec\_api.h}{64}) son: tiempo, $\tau$, $T/T_c$, $\mu$, $\alpha$, $z$, $N_0$,
+Los 39 observables (\lin{bec\_api.h}{65}) son: tiempo, $\tau$, $T/T_c$, $\mu$, $\alpha$, $z$, $N_0$,
 $N_\mathrm{ex}$, $\eta_0$, $E$, $E/N$, $S$, $S/N$, $F$, $P$, $C_V$, $C_V/N$, $\kappa_T$,
 $(\partial\mu/\partial T)_N$, $\avg{\delta N_0^2}$, $\Delta N_0$, $\Delta N_0/N$, $\avg\ell$,
 $\Pi_\mathrm{largo}$, las tres referencias del límite termodinámico, $\tau_c(N)$, $\tau_c(\infty)$,
-aceptación o eventos efectivos, $\sum\avg{n_j}-N$, $\chi_\mathrm{MB}$ del fundamental y niveles
-activos. Un observable que no tiene sentido en el modo vale NaN, y V-Plot lo omite.
+aceptación o eventos efectivos, $\sum\avg{n_j}-N$, $\chi_\mathrm{MB}$ del fundamental, niveles
+activos y, para los modos con interacción, fracción superfluida $n_s/n$, ocupación de $k = 0$,
+$n\lambda^d$ máxima, su valor crítico, $\tau_\mathrm{BKT}$ y número de vórtices. En los modos de campo
+$N_0$ es la ocupación de $k = 0$ en la caja periódica y el cuasi-condensado en la trampa y la caja dura;
+en el modo BKT, el número de átomos superfluidos. Un observable que no tiene sentido en el modo vale NaN, y V-Plot lo omite.
 
 \begin{cuidado}[Al cambiar la API]
 Cualquier cambio en \texttt{BecParams}, \texttt{BecImageInfo}, \texttt{BecVolumeInfo} o en el
@@ -586,7 +652,8 @@ Métodos & \metodo{Loop} (151), \metodo{ApplyPending} (218), \metodo{TryRender} 
   \metodo{TryRenderVolume} (122), \metodo{TryGetDistribution}, \metodo{StartRamp},
   \metodo{RequestReset}, \metodo{Apply}. \\
 Presupuestos & Metropolis y Gillespie: 3\,000\,000 movimientos o eventos por paso; ecuación
-  maestra: 20\,000 subpasos. \\
+  maestra: 20\,000 subpasos; campo clásico: 600\,000 actualizaciones de sitio; SGPE: 1\,000\,000
+  subpasos $\times$ sitios (unos 50\,ms por paso, para que el render alcance el bloqueo). \\
 \end{ficha}
 
 \subsection{\clase{History} y \clase{ObservableCatalog}}
@@ -705,10 +772,16 @@ $g_s(z)$, $\zeta(s)$ (§7) & \lin{special\_functions.cpp}{45}, \lin{special\_fun
 $T_c$, $\eta_0$, $E/N$, $C/N$ del límite termodinámico (§7) & \lin{thermo\_limit.cpp}{11}, \lin{thermo\_limit.cpp}{28} \\
 Corrección finita de la trampa 3D; $T_c(N)$ exacto (§8) & \lin{thermo\_limit.cpp}{79} \\
 Estimadores $T_c^{(1..4)}$ y extrapolación (§8) & \lin{thermo\_limit.cpp}{101} \\
-Observables (§9) & \lin{simulation.cpp}{286} \\
+Observables (§9) & \lin{simulation.cpp}{379} \\
 Hartree–Fock en la caja (§10) & \lin{hartree\_fock.cpp}{83} \\
 Hartree–Fock–Popov LDA, Thomas–Fermi (§10) & \lin{hartree\_fock.cpp}{231} \\
-Perfil semiclásico de la nube térmica (imágenes) & \lin{simulation.cpp}{529} \\
+Punto crítico de Prokof'ev–Svistunov y ecuación de estado BKT 2D & \lin{bkt2d.cpp}{8} \\
+$N = \tau^2P(\mu/\tau)$, virial y $\tau_\mathrm{BKT}$ en la trampa 2D & \lin{bkt2d.cpp}{153} \\
+Corrección UV $n_\mathrm{BE} - n_\mathrm{RJ}$ del campo clásico & \lin{classical\_field.cpp}{128} \\
+Metropolis y racimos de Wolff del campo & \lin{classical\_field.cpp}{342} \\
+SGPE: paso partido y ruido de Ornstein–Uhlenbeck & \lin{classical\_field.cpp}{442} \\
+Helicidad $n_s$, cuasi-condensado y vórtices & \lin{classical\_field.cpp}{504} \\
+Perfil semiclásico de la nube térmica (imágenes) & \lin{simulation.cpp}{652} \\
 Pruebas V1–V8 (§11) & \archivo{engine/tests/validation.cpp} \\
 \bottomrule
 \end{tabularx}
@@ -723,7 +796,7 @@ Pruebas V1–V8 (§11) & \archivo{engine/tests/validation.cpp} \\
 \begin{lstlisting}[language=bash]
 cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build engine/build -j
-./engine/build/bec_validation          # 121 comprobaciones, ~1.3 s
+./engine/build/bec_validation          # 158 comprobaciones, ~40 s (Monte Carlo de campo)
 ./engine/build/bec_cli 2 3 5000 1 0.1 2.0 40 > barrido.csv
 \end{lstlisting}
 
@@ -762,8 +835,8 @@ Nombre & Uso \\
 \section{Modificaciones realizadas}
 \label{sec:historial}
 
-Todo el desarrollo se hizo en cuatro sesiones de trabajo el 24 de noviembre de 2026, antes de usar
-control de versiones, y se guardó después en estos commits:
+Las cuatro primeras sesiones de trabajo (24 de noviembre de 2026) se hicieron antes de usar control
+de versiones y se guardaron después en los cuatro primeros commits; la quinta ya trabajó sobre git:
 
 \begin{table}[H]
 \centering
@@ -775,7 +848,8 @@ Commit & Contenido \\
 \texttt{d66396d} & Modelo físico y \archivo{.gitignore} \\
 \texttt{d487f26} & Motor C++ completo con sus pruebas \\
 \texttt{64f5b4a} & Simulador C\# \\
-(siguiente) & README, informe técnico y esta guía \\
+\texttt{2e9d05a} & README, informe técnico y esta guía \\
+(siguiente) & Modelo BKT 2D, campo clásico y Gross–Pitaevskii estocástica \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -800,6 +874,15 @@ Las modificaciones, por sesión:
     expectativa de la prueba de Hartree–Fock en la caja; relieve visto desde abajo.
   \item \textbf{Optimización de Hartree–Fock en la trampa} con \clase{LocalTable}: de 266 a 18\,ms por
     temperatura en 2D.
+  \item \textbf{Limitaciones de la interacción} (recomendación 3 del informe). \archivo{bkt2d.cpp}: el
+    modo 6 en 2D usa el punto crítico de Prokof'ev–Svistunov en lugar de la rama condensada de Popov.
+    \archivo{classical\_field.cpp} y \archivo{fft.cpp}: modos 7 (Monte Carlo de campo clásico) y 8
+    (SGPE), con \texttt{damping} en \texttt{BecParams}, seis observables nuevos, la vista de fase
+    (\texttt{kind} 4) y 37 comprobaciones nuevas. En C\#: \texttt{EngineMode} 7 y 8, el control
+    «Amortiguamiento $\gamma$», $a_s$ visible en los modos 6--8, $\tau_\mathrm{BKT}$ como referencia
+    de $T/T_c$ en 2D, presupuestos y unidades de tiempo. Correcciones durante la sesión: realimentación
+    de $\mu$ (oscilaba), estimador del cuasi-condensado (contaba ruido), calentamiento de la SGPE por
+    un $w_i$ fluctuante y vaciado de la trampa al enfriar de golpe (anticipación de $\mu$).
 \end{enumerate}
 
 %======================================================================
@@ -855,8 +938,13 @@ físicos del motor, en el \texttt{clamp} de \metodo{Simulation::setParams}.
 \label{sec:problemas}
 
 \begin{itemize}
-  \item Hartree–Fock en 2D toma la rama condensada por convención (el criterio de Popov no la
-    permitiría); ver el informe técnico.
+  \item El modelo BKT del modo 6 interpola la región de fluctuaciones ($|X - X_c| \lesssim \tilde g/\pi$)
+    y usa $n_s\lambda^2 = D - (D_c - 4)$ en la fase superfluida; el Monte Carlo de campo clásico
+    coincide con él a menos del 6\,\%, pero no es la ecuación de estado universal tabulada.
+  \item Los modos de campo son gran canónicos ($N$ fluctúa un 2--5\,\%) y, en 3D, la red está limitada
+    a $64^3$: en trampas grandes el paso $a$ supera a $\lambda_T$ y el condensado ocupa pocas celdas.
+  \item El cuasi-condensado (trampa y caja dura) es un estimador estadístico con una ventana de
+    $\sim100$ muestras; tras un cambio brusco tarda esa ventana en seguir al sistema.
   \item Las constantes del trazado de rayos están duplicadas en CPU y GPU.
   \item No hay pruebas automáticas de la interfaz ni de la API desde C\#.
   \item Solo se ha probado en Linux (X11). En Wayland, Avalonia usa X11 a través de XWayland.

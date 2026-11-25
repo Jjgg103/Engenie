@@ -77,9 +77,13 @@ public partial class MainWindow : Window
                 Volume.AxisNames = new[] { "k_x", "k_y", "k_z" };
                 break;
             case 2:
-                title = "Densidad espacial n(x, y, z)" + (trap ? "" : vm.GeometryIndex == 0 ? "  ·  PBC: uniforme" : "");
+                title = "Densidad espacial n(x, y, z)" + (trap || vm.Controller.Settings.IsField ? "" : vm.GeometryIndex == 0 ? "  ·  PBC: uniforme" : "");
                 unit = trap ? "a_ho" : "L";
                 Volume.AxisNames = new[] { "x", "y", "z" };
+                break;
+            case 4:
+                title = "Fase del campo arg ψ(x, y)"; unit = trap ? "a_ho" : "L";
+                Volume.AxisNames = new[] { "x", "y", "fase" };
                 break;
             default:
                 title = "Momentos / tiempo de vuelo n(p)"; unit = "√(mħω̄)";
@@ -106,6 +110,7 @@ public partial class MainWindow : Window
         var info = layer.Info;
         bool trap = vm.GeometryIndex == (int)GeometryKind.Harmonic;
         bool proj = info.Projected == 1;
+        bool field = vm.Controller.Settings.IsField;
         switch (info.Kind)
         {
             case 0:
@@ -120,10 +125,16 @@ public partial class MainWindow : Window
                 break;
             case 2:
                 Heatmap.Title = "Densidad espacial n(x, y)" + (proj ? "  ·  columna ∫dz" : "") +
-                                (trap ? "" : vm.GeometryIndex == 0 ? "  ·  PBC: uniforme" : "  ·  nube térmica aprox. MB");
+                                (trap || field ? "" : vm.GeometryIndex == 0 ? "  ·  PBC: uniforme" : "  ·  nube térmica aprox. MB");
                 Heatmap.XLabel = trap ? "x / a_ho" : "x / L"; Heatmap.YLabel = trap ? "y / a_ho" : "y / L";
                 Heatmap.ValueLabel = "densidad";
                 Heatmap.Smooth = true;
+                break;
+            case 4:
+                Heatmap.Title = "Fase del campo arg ψ(x, y)" + (Vm!.Is3D ? "  ·  corte z = 0" : "") + "  ·  vórtice = punto donde confluyen todas las fases";
+                Heatmap.XLabel = trap ? "x / a_ho" : "x / L"; Heatmap.YLabel = trap ? "y / a_ho" : "y / L";
+                Heatmap.ValueLabel = "fase [rad]";
+                Heatmap.Smooth = false;
                 break;
             default:
                 Heatmap.Title = "Momentos / tiempo de vuelo n(p)" + (proj ? "  ·  columna ∫dp_z" : "");
@@ -169,7 +180,9 @@ public partial class MainWindow : Window
                 Text = "Gas ideal de Bose (modelo_fisico_BEC.tex).\n\n" +
                        "Motor C++: espectros de caja periódica, caja dura y trampa armónica (2D/3D); " +
                        "ensamble gran canónico, canónico exacto por recursión, muestreo canónico exacto por ciclos " +
-                       "de permutación, Metropolis bosónico y ecuación maestra con baño térmico.\n\n" +
+                       "de permutación, Metropolis bosónico, ecuación maestra y Gillespie con baño térmico; con interacción, " +
+                       "Hartree–Fock (3D), modelo BKT de Prokof'ev–Svistunov (2D), Monte Carlo de campo clásico y " +
+                       "Gross–Pitaevskii estocástica.\n\n" +
                        "Unidades: energías en ε (ε_u para la caja, ħω̄ para la trampa), k_B = 1, τ = k_BT/ε.\n\n" +
                        "La capa 2D usa una escala de rojos: más brillante = mayor ocupación/densidad. " +
                        "V-Plot abre gráficas en tiempo real; puede abrir varias a la vez.\n\n" + BecEngine.Version,

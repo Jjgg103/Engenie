@@ -21,6 +21,7 @@ public struct BecParams
     public int Bosonic;
     public int Reserved;
     public double A_s;
+    public double Damping;
 }
 
 /// <summary>Espejo de <c>BecImageInfo</c> (bec_api.h).</summary>
@@ -50,7 +51,7 @@ public enum Obs
 {
     Time = 0, Tau, TOverTc, Mu, Alpha, Z, N0, Nex, Eta0, E, EPerN, S, SPerN, F, P, Cv, CvPerN,
     KappaT, DmuDT, VarN0, DN0, DN0Rel, MeanCycle, PiLong, Eta0TL, EPerNTL, CPerNTL, TauC, TauCInf,
-    Acceptance, SumCheck, ChiMB0, Levels, Count
+    Acceptance, SumCheck, ChiMB0, Levels, NsFrac, Nk0, Psd, PsdC, TauBKT, Vortices, Count
 }
 
 public enum DistributionKind { N0 = 0, Levels = 1, Cycles = 2, LevelsMB = 3 }
