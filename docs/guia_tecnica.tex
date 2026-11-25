@@ -86,7 +86,9 @@
   \Large Guía técnica del código\\[4pt]
   \normalsize Arquitectura, motor C++, API C, simulador C\#, render en GPU,
   modificaciones y cambios manuales}
-\author{Estado del código en el commit \texttt{64f5b4a} (24 de noviembre de 2026)}
+\author{Juan José García Gil\\[4pt]
+  \small Estado del código en el commit \texttt{a80438b} (24 de noviembre de 2026)\\
+  \small Desarrollado con la ayuda de Claude (Anthropic), asistente de inteligencia artificial}
 \date{}
 
 \begin{document}
@@ -95,7 +97,7 @@
 
 \begin{nota}[Cómo usar esta guía]
 La guía está pensada para leerse con el código abierto al lado. Las referencias del tipo
-\lin{simulation.cpp}{293} indican archivo y línea en el commit \texttt{64f5b4a};
+\lin{simulation.cpp}{293} indican archivo y línea en el commit \texttt{a80438b};
 si el código cambia, búscalas por el nombre de la función.
 
 \begin{itemize}
@@ -105,7 +107,7 @@ si el código cambia, búscalas por el nombre de la función.
   \item Las secciones~\ref{sec:motor} a~\ref{sec:gpu} describen cada módulo del motor, la API C,
     cada clase de C\# y el shader de la GPU.
   \item El resto es referencia: dónde está cada fórmula, compilación, historial, recetas para
-    cambios frecuentes y problemas conocidos.
+    cambios frecuentes, cómo ampliar el programa a otros usos y problemas conocidos.
 \end{itemize}
 La física se explica en el \emph{Informe técnico} (sección «Fundamentos físicos») y las
 ecuaciones completas están en \archivo{modelo\_fisico\_BEC.tex}; aquí solo se indica dónde está
@@ -512,7 +514,7 @@ Auxiliares & \metodo{hfCoupling} (\lin{hartree\_fock.cpp}{10}), \metodo{thomasFe
 \begin{ficha}
 Papel & Sustituye a Hartree–Fock en el modo 6 cuando $d = 2$. Ecuación de estado local $D(X) = n\lambda^2$
   con $X = \mu/\kB T$ y $\tilde g = mg/\hbar^2$ (\metodo{bktGtilde}, \lin{bkt2d.cpp}{121}). \\
-\clase{BKTEquationOfState} & Constructor (\lin{bkt2d.cpp}{8}): punto crítico de Prokof'ev–Svistunov
+Ecuación de estado & \clase{BKTEquationOfState}, constructor (\lin{bkt2d.cpp}{8}): punto crítico de Prokof'ev–Svistunov
   $D_c = \ln(380/\tilde g)$, $X_c = (\tilde g/\pi)\ln(13.2/\tilde g)$; tabla de la rama normal
   ($D_\mathrm{HF}$ más la corrección de fluctuaciones de anchura $\tilde g/\pi$) en dos tramos
   uniformes, con $P = \int D\,\mathrm dX$ y $Q = \int X D\,\mathrm dX$ acumuladas; por encima de
@@ -525,7 +527,7 @@ Soluciones & \metodo{solveBKTBox} (\lin{bkt2d.cpp}{179}): $D = N/(\pi\tau)$, $E 
   $\tau_\mathrm{BKT}$, que en 2D con interacción sustituye a $\tau_c(N)$ como referencia de $T/T_c$. \\
 \end{ficha}
 
-\subsection{Campo clásico y SGPE (\archivo{classical\_field.cpp}, \archivo{fft.cpp})}
+\subsection{Campo clásico y SGPE (\archivo{classical\_field.cpp})}
 
 \begin{ficha}
 Papel & Campo complejo $\psi_i$ en una red $M^d$ ($M$ potencia de 2) con
@@ -544,7 +546,7 @@ Monte Carlo & \metodo{sweep} (\lin{classical\_field.cpp}{432}): \metodo{metropol
   \metodo{feedbackStep} (\lin{classical\_field.cpp}{416}): $\Delta\mu = 0.03\,(N-\bar N)/\chi$ con
   $\chi = \sum\rho^2/(\kB T + U\rho^2)$, limitado al 1\,\% de $\kB T + |\mu|$ por paso. \\
 SGPE & \metodo{evolve} (\lin{classical\_field.cpp}{442}): Strang con la parte local en dos medios pasos
-  y la cinética exacta en el espacio $k$ (\clase{FFTGrid}, radix 2); ruido de Ornstein–Uhlenbeck
+  y la cinética exacta en el espacio $k$ (\clase{FFTGrid} de \archivo{fft.cpp}, radix 2); ruido de Ornstein–Uhlenbeck
   exacto para la parte local; $\Delta t \le \min[0.5/(4dJ),\ 0.05/(U n_\mathrm{max})]$. Con $\gamma = 0$
   la corrección UV queda congelada. \\
 Medidas & \metodo{measure} (\lin{classical\_field.cpp}{504}): promedios móviles de $|\psi|^2$ y
@@ -835,8 +837,10 @@ Nombre & Uso \\
 \section{Modificaciones realizadas}
 \label{sec:historial}
 
-Las cuatro primeras sesiones de trabajo (24 de noviembre de 2026) se hicieron antes de usar control
-de versiones y se guardaron después en los cuatro primeros commits; la quinta ya trabajó sobre git:
+El proyecto es de Juan José García Gil, que dirigió el trabajo; el código y la documentación se
+escribieron con la ayuda de Claude (Anthropic) a través de Claude Code. Las cuatro primeras
+sesiones de trabajo (24 de noviembre de 2026) se hicieron antes de usar control de versiones y se
+guardaron después en los cuatro primeros commits; la quinta ya trabajó sobre git:
 
 \begin{table}[H]
 \centering
@@ -849,7 +853,8 @@ Commit & Contenido \\
 \texttt{d487f26} & Motor C++ completo con sus pruebas \\
 \texttt{64f5b4a} & Simulador C\# \\
 \texttt{2e9d05a} & README, informe técnico y esta guía \\
-(siguiente) & Modelo BKT 2D, campo clásico y Gross–Pitaevskii estocástica \\
+\texttt{a80438b} & Modelo BKT 2D, campo clásico y Gross–Pitaevskii estocástica \\
+(siguiente) & Autoría, usos fuera de Bose–Einstein (informe) y sección~\ref{sec:otros-usos} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -932,6 +937,76 @@ primer color rápido debe coincidir con \texttt{DefaultColor} para que restablez
 \subsection{Cambiar el rango de un deslizador}
 Los rangos están en \archivo{MainWindow.axaml} (\texttt{Minimum}/\texttt{Maximum}); los límites
 físicos del motor, en el \texttt{clamp} de \metodo{Simulation::setParams}.
+
+%======================================================================
+\section{Ampliar el programa a otros usos}
+\label{sec:otros-usos}
+
+El informe técnico (sección «Usos del programa fuera de la condensación de Bose–Einstein») describe
+qué otros problemas encajan en Engenie. Aquí se indica dónde tocar el código.
+
+\subsection{Qué es genérico y qué no}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+Pieza & Grado de generalidad \\
+\midrule
+\clase{SimulationController} & Genérico: hilo, rampa de un parámetro, presupuesto por paso, historial. Solo
+  conoce \texttt{EngineMode} para el presupuesto y los reinicios. \\
+\clase{History}, V-Plot, \clase{PlotView} & Genéricos: trabajan con vectores de números por paso. \\
+\clase{Layer2D}, \clase{Layer3D}, \clase{GlVolumeView} & Genéricos: dibujan un campo escalar con
+  \texttt{BecImageInfo}/\texttt{BecVolumeInfo}; \texttt{kind} solo cambia títulos y escalas. \\
+\clase{FFTGrid}, \clase{ClassicalField} & Reutilizables: red con FFT, Metropolis + Wolff y paso
+  partido para cualquier campo complejo con términos locales. \\
+\clase{GillespieSampler} & Reutilizable con otras tasas (la estructura de Fenwick es general). \\
+\clase{Spectrum}, ensambles, \clase{Simulation} & Específicos de bosones en una caja o trampa. \\
+API C, \texttt{Obs}, \clase{MainViewModel} & Con nombres de Bose–Einstein (\texttt{bec\_*},
+  \texttt{BecParams}); los nombres y unidades de los observables sí vienen del motor. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Pasos para un dominio nuevo}
+
+\begin{enumerate}
+  \item \textbf{Modelo en C++.} Escribir el módulo en \archivo{engine/src} (por ejemplo
+    \archivo{fermi\_gas.cpp} o \archivo{reaction\_diffusion.cpp}) con un estado, un método de avance y
+    las magnitudes que mide, y añadirlo a \texttt{BEC\_SOURCES} en \archivo{CMakeLists.txt}. Para
+    campos en red, partir de \clase{ClassicalField}: el potencial \texttt{V\_}, la dispersión
+    \texttt{ek\_} y el término local de \metodo{evolve} son los puntos de cambio.
+  \item \textbf{Conectarlo a \clase{Simulation}.} Seguir la receta «Añadir un modo de cálculo»
+    (sección~\ref{sec:recetas}): valor en \texttt{Mode}, \texttt{clamp} de \metodo{setParams},
+    \metodo{reset}, \metodo{step}, \metodo{refreshDisplay}, \metodo{updateObservables} y, para las
+    imágenes, una rama como \metodo{renderField} (\lin{simulation.cpp}{1132}).
+  \item \textbf{Observables.} Receta «Añadir un observable»; si el dominio usa magnitudes distintas,
+    añadirlas al final de la lista y devolver NaN en los modos donde no tengan sentido.
+  \item \textbf{Interfaz.} \texttt{EngineMode}, \texttt{ModeOptions}, \metodo{UpdateModeHelp},
+    unidades de tiempo y presupuesto en \metodo{Loop}; los controles propios del modelo, en
+    \archivo{MainWindow.axaml} con su propiedad en \clase{MainViewModel}, como el amortiguamiento
+    $\gamma$ de la SGPE.
+  \item \textbf{Pruebas.} Un bloque en \archivo{validation.cpp} con un caso de solución conocida
+    (límite analítico, ley de conservación o comparación entre dos métodos).
+\end{enumerate}
+
+\subsection{Refactorizaciones recomendadas antes de crecer}
+
+\begin{itemize}
+  \item \textbf{Interfaz de modelo.} Una clase base abstracta (\texttt{step}, \texttt{observables},
+    \texttt{render}, \texttt{renderVolume}, \texttt{distribution}) de la que deriven los modos;
+    \clase{Simulation} guardaría un puntero a ella en lugar de ramificar con \texttt{switch(mode\_)}
+    en seis métodos.
+  \item \textbf{Parámetros descritos por el motor.} Una función de la API que devuelva, para el modelo
+    activo, sus parámetros (nombre, unidad, rango, valor por defecto); \clase{MainViewModel}
+    construiría los controles a partir de ella en lugar de tenerlos fijos en XAML.
+  \item \textbf{Observables dinámicos.} Hoy C\# repite el orden de los observables en el enum
+    \texttt{Obs}; con \texttt{bec\_observable\_count} y las claves de texto (\texttt{key}) la interfaz
+    podría construir el catálogo sin enum.
+  \item \textbf{Nombres.} Si el programa sirve a más de un dominio, renombrar \texttt{bec\_*} y
+    \texttt{BecParams} a nombres neutros y mantener los antiguos como alias durante una transición.
+\end{itemize}
 
 %======================================================================
 \section{Problemas conocidos}

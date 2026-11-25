@@ -1,9 +1,15 @@
 # Engenie — Simulador de condensación de Bose–Einstein
 
+Autor: Juan José García Gil. Desarrollado con la ayuda de Claude (Anthropic), asistente de
+inteligencia artificial, a través de Claude Code.
+
 Base teórica: `modelo_fisico_BEC.tex` (gas ideal de Bose). Documentación en `docs/`:
 
 - `docs/informe_tecnico.pdf` — fundamentos físicos, desarrollo, verificación y rendimiento.
-- `docs/guia_tecnica.pdf` — arquitectura, recorridos por el código, API C, clases, GPU y recetas.
+- `docs/guia_tecnica.pdf` — arquitectura, recorridos por el código, API C, clases, GPU y recetas, y cómo ampliar el programa a otros usos.
+- El informe incluye un apartado de usos del programa fuera de la condensación de Bose–Einstein
+  (modelos de espín, Schrödinger no lineal, superconductores, gases de Fermi, láser, reacción–difusión,
+  visor de volúmenes, telemetría y docencia).
 
 El proyecto tiene dos partes:
 

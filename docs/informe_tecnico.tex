@@ -36,7 +36,9 @@
 \title{\textbf{Engenie}\\[4pt]
   \large Informe técnico: simulador de condensación de Bose–Einstein.\\
   Fundamentos físicos, desarrollo, verificación y rendimiento}
-\author{Proyecto Engenie}
+\author{Juan José García Gil\thanks{Desarrollado con la ayuda de Claude (Anthropic), un asistente
+  de inteligencia artificial; ver «Autoría y uso de inteligencia artificial» en la
+  sección~\ref{sec:sistema}.}}
 \date{24 de noviembre de 2026}
 
 \begin{document}
@@ -55,8 +57,9 @@ Hartree–Fock en 3D, la transición de Berezinskii–Kosterlitz–Thouless en 2
 Prokof'ev–Svistunov, un Monte Carlo de campo clásico y la dinámica de Gross–Pitaevskii estocástica. La interfaz muestra el gas en una capa 2D y en una capa 3D trazada por la GPU, en
 una escala de color elegible, y abre gráficas en tiempo real (V-Plot) de cualquier parámetro
 físico. Este informe explica la física en la que se basa cada parte, resume cómo se desarrolló el
-programa y los problemas encontrados, y documenta la verificación (158 comprobaciones automáticas)
-y el rendimiento medido de cada modo.
+programa y los problemas encontrados, documenta la verificación (158 comprobaciones automáticas)
+y el rendimiento medido de cada modo, y propone usos del programa fuera de la condensación de
+Bose–Einstein.
 \end{abstract}
 
 \tableofcontents
@@ -81,6 +84,15 @@ partículas ocupa el estado fundamental: es el \emph{condensado}. El programa ti
     capa de visualización a la derecha y, en la barra superior, el botón \emph{V-Plot} (esquina
     superior izquierda) y el selector de color de la escala (esquina superior derecha).
 \end{description}
+
+\subsection*{Autoría y uso de inteligencia artificial}
+
+El proyecto es de Juan José García Gil, que definió los objetivos, eligió qué ampliar y en qué
+orden, fijó los requisitos de la interfaz y dirigió cada sesión de trabajo. El código, las pruebas y
+esta documentación se escribieron con la ayuda de Claude, un modelo de inteligencia artificial de
+Anthropic, usado a través de Claude Code: el asistente redactó la mayor parte del código y del texto
+a partir de las indicaciones del autor, y los resultados se comprobaron con las pruebas automáticas
+descritas en la sección~\ref{sec:verificacion}.
 
 \begin{table}[H]
 \centering
@@ -426,7 +438,9 @@ ecuaciones del modelo (secciones 1 a 11). No había código ni control de versio
 aquí se escribió en cuatro sesiones de trabajo el 24 de noviembre de 2026 y se guardó después en
 git en cuatro commits: el modelo (\texttt{d66396d}), el motor (\texttt{d487f26}), el simulador
 (\texttt{64f5b4a}) y esta documentación (\texttt{2e9d05a}). Una quinta sesión atacó las
-limitaciones de la interacción débil (recomendación 3 de la versión anterior de este informe).
+limitaciones de la interacción débil (recomendación 3 de la versión anterior de este informe;
+commit \texttt{a80438b}), y esta versión del informe añade la autoría y la
+sección~\ref{sec:usos}.
 
 %======================================================================
 \section{Desarrollo}
@@ -741,6 +755,91 @@ otros 8\,MB como textura RG16F.
   \item \textbf{Plataformas}: probado solo en Linux con X11. El código de carga de la biblioteca
     contempla Windows y macOS, pero no se ha compilado ni ejecutado allí.
 \end{itemize}
+
+%======================================================================
+\section{Usos del programa fuera de la condensación de Bose–Einstein}
+\label{sec:usos}
+
+Engenie nació para un problema concreto, pero casi todo lo que lo hace útil es general: un motor
+numérico en C++ detrás de una API C estable, un hilo de simulación con rampas de un parámetro de
+control, un catálogo de observables cuyos nombres y unidades da el propio motor, gráficas en tiempo
+real con exportación a CSV, y dos capas de visualización que dibujan \emph{cualquier} campo escalar
+en 2D o 3D (con trazado de rayos en la GPU). La interfaz no sabe qué es un bosón: pide pasos,
+números e imágenes. Esta sección recoge usos que encajan en esa estructura, ordenados de menor a
+mayor cambio en el motor.
+
+\subsection{Con los módulos actuales casi sin cambios}
+
+\begin{itemize}
+  \item \textbf{Modelos de espín y transiciones de fase.} El Monte Carlo de campo clásico con
+    racimos de Wolff es, con $U$ grande, el modelo XY: sirve para estudiar la transición BKT en
+    películas superfluidas, en redes de uniones Josephson o en cristales líquidos 2D, con los vórtices
+    ya contados y la helicidad ya medida. Cambiando el campo complejo por uno real o de $n$ componentes
+    se obtienen el modelo de Ising y los modelos $O(n)$, que usan el mismo algoritmo de Wolff.
+  \item \textbf{Ecuación de Schrödinger no lineal.} La SGPE con $\gamma = 0$ es la ecuación de
+    Schrödinger no lineal, que describe también la luz en medios no lineales (solitones ópticos,
+    «fluidos de luz») y las ondas en aguas profundas. Con $g = 0$ es la ecuación de Schrödinger de una
+    partícula: paquetes de onda, efecto túnel o estados de una trampa, con el potencial $V_i$ como
+    única entrada.
+  \item \textbf{Superconductores y condensados de polaritones.} La ecuación de Ginzburg–Landau
+    dependiente del tiempo es la SGPE en el límite de amortiguamiento grande; añadiendo un potencial
+    vector se verían redes de vórtices en un superconductor tipo II. Los condensados de polaritones
+    de microcavidad siguen una Gross–Pitaevskii con ganancia y pérdida, que es cambiar el término de
+    amortiguamiento por uno que dependa de la densidad.
+  \item \textbf{Cinética estocástica.} El algoritmo de Gillespie fue pensado para reacciones químicas:
+    con otras tasas simula cinética química, expresión génica con pocas moléculas, epidemias (modelo
+    SIR) o dinámica de poblaciones, y V-Plot ya muestra las series temporales y sus fluctuaciones.
+\end{itemize}
+
+\subsection{Con un módulo nuevo del motor}
+
+\begin{itemize}
+  \item \textbf{Otros gases cuánticos.} El gas de Fermi es el mismo motor con el signo cambiado:
+    ocupaciones $1/(\ee^{\beta(\varepsilon-\mu)}+1)$ y bloqueo de Pauli $(1-n_j)$ en lugar de la
+    estimulación $(1+n_j)$ en Metropolis, Gillespie y la ecuación maestra. Se verían el mar de Fermi,
+    la presión de degeneración (enanas blancas, estrellas de neutrones) o un gas de Fermi atrapado. El
+    gas de fotones ($\mu = 0$) da la radiación del cuerpo negro y el gas de fonones, el modelo de
+    Debye del calor específico de los sólidos.
+  \item \textbf{Láser.} Las ecuaciones de balance de un láser tienen la misma estimulación $(n+1)$ que
+    los bosones de la ecuación maestra: el umbral láser es una «condensación» en el modo de la cavidad.
+    Es un ejemplo didáctico natural del mismo código.
+  \item \textbf{Ecuaciones de reacción–difusión y de campo de fase.} El integrador de paso partido con
+    FFT sirve para cualquier ecuación de la forma $\partial_t\phi = \mathcal L\phi + \mathcal N(\phi)$:
+    calor y difusión, patrones de Turing (Gray–Scott), separación de fases (Cahn–Hilliard) o
+    solidificación. La capa 2D y el relieve 3D muestran la evolución sin cambios en la interfaz.
+\end{itemize}
+
+\subsection{Reutilizando solo la interfaz}
+
+\begin{itemize}
+  \item \textbf{Visor de volúmenes.} La capa 3D recibe un volumen y lo dibuja como nube luminosa,
+    proyección de columna o máxima intensidad, que son las mismas técnicas que se usan con imágenes
+    médicas (TC, resonancia), densidades de simulaciones de fluidos o cubos de datos astronómicos.
+    Basta un «motor» que lea un archivo y lo devuelva por \texttt{bec\_render\_volume}.
+  \item \textbf{Panel de telemetría.} V-Plot, con varias ventanas, eje en tiempo o frente a otra
+    magnitud, escala logarítmica y exportación a CSV, sirve para seguir en vivo cualquier proceso que
+    entregue un vector de números por paso: un experimento conectado al ordenador, otra simulación o un
+    banco de pruebas.
+  \item \textbf{Docencia.} El programa permite pasar en el mismo entorno del gas ideal al gas con
+    interacción y del equilibrio a la dinámica, viendo a la vez la imagen y las gráficas. Esa misma
+    estructura vale para prácticas de mecánica estadística, mecánica cuántica u óptica.
+\end{itemize}
+
+\subsection{Qué haría falta para generalizarlo}
+
+\begin{enumerate}
+  \item Sustituir el \texttt{switch} sobre el modo en la clase \texttt{Simulation} por una interfaz
+    de «modelo» (avanzar, observables, imagen, volumen) que cada módulo implemente; añadir un uso
+    nuevo sería entonces escribir una clase, sin tocar el resto.
+  \item Hacer que la lista de observables y de parámetros de cada modelo la describa el motor
+    (nombre, unidad, rango) y que la interfaz construya los controles a partir de ella; hoy los
+    nombres ya vienen del motor, pero el enum \texttt{Obs} y los controles están escritos en C\#.
+  \item Renombrar lo que es específico de Bose–Einstein en la API (\texttt{bec\_*}, \texttt{BecParams})
+    cuando el programa tenga más de un dominio, manteniendo los nombres antiguos como alias.
+\end{enumerate}
+
+La guía técnica (sección «Ampliar el programa a otros usos») explica dónde tocar el código para
+cada uno de estos pasos.
 
 %======================================================================
 \section{Recomendaciones}
