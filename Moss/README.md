@@ -12,7 +12,7 @@ validarlo.
 | `engine/` | Motor C++ → `moss_cli` (JSON), `libmossengine.so` (API C, en preparación) y pruebas. Abrir en CLion. |
 | `data/` | Isótopos, materiales y secciones eficaces electrónicas (JSON). |
 | `reference/` | Scripts con Nexus: exportar los datos y generar los espectros de referencia. |
-| `docs/` | `protocolo.md`: el protocolo JSON de `moss_cli`. |
+| `docs/` | `protocolo.md` (protocolo JSON de `moss_cli`) e `informe_tecnico.pdf` (decisiones, física, proceso y validación). |
 
 ## Compilar y probar
 
