@@ -14,6 +14,7 @@ option(MOSS_BUILD_CLI "Construir moss_cli (comunicación por JSON)" ON)
 
 set(MOSS_SOURCES
     src/json.cpp
+    src/json_path.cpp
     src/complex_matrix.cpp
     src/fft.cpp
     src/angular_momentum.cpp
@@ -25,6 +26,7 @@ set(MOSS_SOURCES
     src/engine.cpp
     src/fit.cpp
     src/engine_fit.cpp
+    src/engine_session.cpp
     src/moss_api.cpp
 )
 

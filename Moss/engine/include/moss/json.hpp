@@ -59,6 +59,7 @@ public:
     const Json& operator[](const std::string& key) const;   // error si falta
     Json& operator[](const std::string& key);              // crea la clave (y el objeto si es null)
     const Json* find(const std::string& key) const;         // nullptr si falta o es null
+    void erase(const std::string& key);                     // quita la clave (si es un objeto)
     double number(const std::string& key, double fallback) const;
     int integer(const std::string& key, int fallback) const;
     bool boolean(const std::string& key, bool fallback) const;

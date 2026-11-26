@@ -77,6 +77,8 @@ Espectro de transmisión de una muestra de una o varias capas.
 | `source.fwhm` | Anchura de la línea de la fuente en unidades de Γ (1 = natural). |
 | `source.truncation` | 0 = lorentziana completa (por defecto). Nexus la corta en 10⁻³ del máximo y la renormaliza, lo que hace las líneas ~2 % más profundas; `1e-3` reproduce Nexus. |
 | `per_layer` | Si es `true`, devuelve también el espectro de cada capa sola (solapamiento de fases). |
+| `per_site` | Si es `true`, devuelve también la curva de cada sitio solo (las componentes del editor): el sitio en su capa con la parte del espesor que le toca por su peso, normalizada a 1 fuera de resonancia. |
+| `constraints` | Restricciones entre parámetros (ver abajo). |
 | `layers[].material` | Nombre de la biblioteca, `{"base": "Fe2O3", "abundance": 0.95, "lamb_moessbauer": 0.7, "density_g_cm3": …}` para cambiar campos de uno de la biblioteca, o un material nuevo `{"composition": [["Fe",2],["O",3]], "density_g_cm3": 5.25, "isotope": "Fe57", "abundance": 0.02, "lamb_moessbauer": 0.79}`. |
 | `layers[].thickness` | Espesor (nm). Las capas se atraviesan en el orden de la lista. |
 
@@ -94,6 +96,21 @@ Espectro de transmisión de una muestra de una o varias capas.
 | `isotropic` | false | Polvo: orientaciones al azar en 3D (campo y EFG fijos entre sí). |
 | `lamb_moessbauer` | — | f propio del sitio; si falta, el del material. |
 | `distributions` | [] | `[{"parameter": "magnetic_field", "type": "gaussian", "fwhm": 4, "points": 31}]` (gaussiana como la de Nexus: puntos en ±3σ) o `{"parameter": …, "type": "discrete", "delta": […], "weight": […]}`. Varias distribuciones se combinan (producto). |
+| `distributions[].couplings` | {} | Acoplamientos (δ₁, ε₁ del Mod Simple): `{"isomer": δ₁, "quadrupole": ε₁}`. En cada punto de la distribución, el parámetro acoplado se desplaza `factor`·(desplazamiento del distribuido): IS = IS medio + δ₁·(QS − QS medio) en un doblete con QS distribuido (δ₁ adimensional), o + δ₁·(B − B medio) con el campo distribuido (mm/s por T); ε₁ acopla igual el cuadrupolar al campo. Con factor 0 el espectro es idéntico al de sin acoplamiento. |
+
+**Restricciones** (`constraints`, el «ligar» del Mod Simple): el parámetro de `path` vale
+`factor`·(el de `reference`) + `offset`. Se aplican antes de calcular y en cada paso de un ajuste,
+así que una referencia libre arrastra a su ligado.
+
+```json
+"constraints": [
+  {"path": "/layers/0/sites/1/broadening", "reference": "/layers/0/sites/0/broadening"},
+  {"path": "/layers/0/sites/1/isomer", "reference": "/layers/0/sites/0/isomer", "factor": 1, "offset": 0.15}
+]
+```
+
+Cada parámetro tiene como mucho una regla. Un parámetro restringido no puede ser referencia de
+otro, de modo que no hay cadenas ni ciclos, y tampoco se puede dejar libre en un ajuste.
 
 **Respuesta**:
 
@@ -166,9 +183,49 @@ se ajuste el espesor. B se ajusta siempre, salvo con `baseline.fit: false`. Si f
  "warnings": []}
 ```
 
+Si el modelo tiene `constraints`, la respuesta trae también `"constrained": [{"path", "reference",
+"value", "error"}]`. El error es |factor| por el de la referencia si esta se ajustó, y `null` si no.
+
 Un parámetro que queda en un límite hacia el que empuja el gradiente se congela y sale con
 `"error": null` y `"at_limit": true`. Si unos parámetros son redundantes (por ejemplo, el peso del
 único sitio de una capa), se avisa en `warnings` y su error no es fiable.
+
+### Sesión del editor de componentes (`session_*`)
+
+Es el equivalente al editor de Interactive_Moss (`editor.py`). El motor guarda entre peticiones el
+modelo, los datos, la línea base y las restricciones, y al mover un control solo se envía lo que
+cambia: unos 30 ms por petición con dos sitios. Todas las órdenes llevan `"session": id`, salvo
+`session_open`.
+
+Cada orden que cambia el estado es atómica: si el modelo resultante no se puede calcular, la
+respuesta trae el error y la sesión se queda como estaba.
+
+| Orden | Campos | Qué hace |
+|-------|--------|----------|
+| `session_open` | `model`, `data` (opcional: `counts`, `sigma`), `baseline` (opcional: `counts`, `slope`, `curvature`) | Abre una sesión. Sin `baseline.counts`, se estima por mínimos cuadrados. |
+| `session_state` | — | Devuelve el estado. |
+| `session_set` | `values: {ruta: valor, …}`, `model` (lo sustituye entero; mantiene las restricciones si el nuevo no trae), `baseline` | Mueve controles. Un parámetro restringido no se puede fijar. |
+| `session_constrain` | `constraints` | Sustituye las restricciones (lista vacía: ninguna). |
+| `session_fit` | `parameters`, `baseline` (`fit`, `fit_slope`, `fit_curvature`), `options` (como en `fit`) | Ajusta desde el estado y guarda el resultado. La respuesta trae además `fit` con `converged`, `parameters` (con errores), `constrained`, `correlation`, `warnings`… |
+| `session_add` | `layer` (una capa nueva) o `layer_index` + `site` | Añade una fase o una componente; `added` es su ruta. |
+| `session_remove` | `layer_index`, `site_index` (opcional) | Quita un sitio o una capa. Desaparecen las restricciones que los usaban y las de los posteriores se renumeran. |
+| `session_restore` | — | Vuelve al modelo y a la línea base de la apertura, con las restricciones actuales que sigan valiendo. |
+| `session_close` | — | Cierra la sesión. |
+
+**Estado** (respuesta de todas, salvo `session_close`):
+
+```json
+{"session": 1,
+ "model": {...},                 // con los valores restringidos ya calculados
+ "constraints": [...], "baseline": {"counts": 1000050, "slope": 0, "curvature": 0},
+ "layer_info": [...],
+ "spectrum": {"velocity": [...], "intensity": [...],      // modelo, 1 fuera de resonancia
+              "sites": [[[...], [...]]],                  // sites[capa][sitio]: cada componente sola
+              "unfolded": false,
+              "counts": [...], "data": [...],             // datos en cuentas y en la escala de intensity
+              "fit": [...], "residuals": [...]},          // solo con datos
+ "chi2": 507.3, "dof": 510, "chi2_reduced": 0.995}       // dof: datos − parámetros del último ajuste
+```
 
 ## Uso desde C#
 

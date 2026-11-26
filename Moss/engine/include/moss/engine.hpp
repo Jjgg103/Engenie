@@ -4,11 +4,15 @@
 // Petición:  {"id": <opcional>, "command": "<orden>", ...parámetros}
 // Respuesta: {"id": <el mismo>, "ok": true, "result": {...}}  o  {"id": ..., "ok": false, "error": "..."}
 //
-// Órdenes: "version", "list", "spectrum", "fit" (ver docs/protocolo.md).
+// Órdenes: "version", "list", "spectrum", "fit" y las de la sesión del editor de componentes,
+// "session_*" (ver docs/protocolo.md).
 #include "moss/isotope.hpp"
 #include "moss/json.hpp"
 #include "moss/material.hpp"
 
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 
 namespace moss {
@@ -31,6 +35,14 @@ private:
     Json commandList() const;
     Json commandSpectrum(const Json& req) const;
     Json commandFit(const Json& req) const;   // engine_fit.cpp
+    Json commandSession(const std::string& cmd, const Json& req) const;   // engine_session.cpp
+
+    // Sesiones del editor de componentes: estado que vive entre peticiones
+    struct Session;
+    Json sessionState(const Session& s) const;
+    mutable std::mutex sessionMutex_;
+    mutable std::map<int, std::shared_ptr<Session>> sessions_;
+    mutable int nextSession_ = 1;
 
     std::string dataDir_;
     IsotopeLibrary isotopes_;

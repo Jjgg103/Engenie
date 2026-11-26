@@ -19,7 +19,7 @@ validarlo.
 ```bash
 cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Moss/engine/build -j
-./Moss/engine/build/moss_validation      # 66 comprobaciones, ~3 s
+./Moss/engine/build/moss_validation      # 85 comprobaciones, ~3 s
 echo '{"command":"spectrum","velocity":{"min":-10,"max":10,"channels":512},
        "layers":[{"material":"Fe","thickness":3000,"sites":[{"magnetic_field":33,"isotropic":true}]}]}' \
   | ./Moss/engine/build/moss_cli
@@ -63,6 +63,27 @@ La validación comprueba:
   desviación 0,94 y ⟨χ²_ν⟩ = 1,01;
 - los límites y los mensajes de error.
 
+## Editor de componentes
+
+Es el Mod Simple de Interactive_Moss, sin depender de Nexus:
+- **Acoplamientos**: `couplings` en cualquier distribución desplaza otros parámetros en
+  proporción al distribuido (δ₁ del IS, ε₁ del cuadrupolar).
+- **Restricciones**: `constraints` liga un parámetro a otro (k·x + c) con rutas JSON. Vale en
+  `spectrum`, en `fit` (la referencia libre arrastra al ligado, que hereda su error) y en la sesión.
+- **Sesión**: las órdenes `session_*` mantienen el modelo, los datos y las reglas en el motor.
+  Permiten mover controles, ajustar, añadir y quitar componentes (renumerando las reglas) y
+  restaurar. Cada orden es atómica y devuelve la curva de cada componente.
+
+La validación comprueba:
+- que una distribución acoplada coincide (10⁻¹²) con la suma de sus sitios discretos desplazados,
+  en doblete y en sextete;
+- que δ₁ = 0 da el mismo espectro que sin acoplamiento;
+- que las reglas mal formadas dan error;
+- que un ajuste con restricciones recupera los valores y que el error del parámetro ligado es el
+  de su referencia;
+- que δ₁ se ajusta partiendo de 0;
+- el recorrido completo de una sesión.
+
 ## Validación contra Nexus 2.0
 
 `reference/cases.json` tiene 29 espectros de Nexus:
@@ -92,10 +113,13 @@ Pd por encima de 30 keV (se cae), así que ahí se usa la media geométrica de R
 
 ## Estado
 
-Hecho: modelo directo (espectros), ajuste Levenberg–Marquardt con errores y `moss_cli` con
-`version`, `list`, `spectrum` y `fit`.
+Hecho:
+- el modelo directo (espectros);
+- el ajuste Levenberg–Marquardt con errores;
+- el editor de componentes: acoplamientos δ₁ y ε₁ en las distribuciones, restricciones entre
+  parámetros y sesión con estado;
+- `moss_cli` con `version`, `list`, `spectrum`, `fit` y `session_*`.
 
 Siguiente:
-1. Sesión del editor de componentes, con restricciones y los acoplamientos δ₁, ε₁ de Mod Simple.
-2. Verificación de espectros experimentales (calibración, descomposición, huellas).
-3. La biblioteca compartida con API C.
+1. Verificación de espectros experimentales (calibración, descomposición, huellas).
+2. La biblioteca compartida con API C.

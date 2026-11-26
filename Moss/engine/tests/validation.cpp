@@ -4,6 +4,7 @@
 //  3. Espectros de referencia de Nexus (reference/cases.json, generados con make_references.py).
 //  4. Ajuste (Levenberg–Marquardt): problemas con solución exacta, espectros sintéticos y la
 //     estadística de los errores (pulls) con ruido de Poisson.
+//  5. Editor de componentes: acoplamientos δ₁, ε₁, restricciones entre parámetros y la sesión.
 #include "moss/angular_momentum.hpp"
 #include "moss/complex_matrix.hpp"
 #include "moss/engine.hpp"
@@ -345,6 +346,181 @@ void testFit(const Engine& engine) {
           "Error claro si los datos no tienen la longitud del modelo");
 }
 
+double maxDifference(const Json& a, const Json& b) {
+    const auto x = a["result"]["intensity"].asNumbers(), y = b["result"]["intensity"].asNumbers();
+    if (x.size() != y.size()) return 1e9;
+    double worst = 0;
+    for (size_t i = 0; i < x.size(); ++i) worst = std::max(worst, std::fabs(x[i] - y[i]));
+    return worst;
+}
+
+void testEditor(const Engine& engine) {
+    std::puts("-- Editor de componentes: acoplamientos, restricciones y sesión");
+
+    // Acoplamientos: una distribución acoplada es la suma de sus sitios discretos desplazados
+    const char* coupledDoublet = R"({"command":"spectrum","isotope":"Fe57","velocity":{"min":-4,"max":4,"channels":256},
+        "layers":[{"material":"Fe2O3","thickness":2000,"sites":[{"quadrupole":0.8,"isomer":0.3,"isotropic":true,
+        "distributions":[{"parameter":"quadrupole","type":"discrete","delta":[-0.2,0,0.2],"weight":[1,2,1],
+                          "couplings":{"isomer":0.3}}]}]}]})";
+    const char* explicitDoublet = R"({"command":"spectrum","isotope":"Fe57","velocity":{"min":-4,"max":4,"channels":256},
+        "layers":[{"material":"Fe2O3","thickness":2000,"sites":[
+        {"weight":1,"quadrupole":0.6,"isomer":0.24,"isotropic":true},
+        {"weight":2,"quadrupole":0.8,"isomer":0.3,"isotropic":true},
+        {"weight":1,"quadrupole":1.0,"isomer":0.36,"isotropic":true}]}]})";
+    checkAbs("δ₁ (doblete): distribución acoplada = sitios discretos",
+             maxDifference(engine.handle(Json::parse(coupledDoublet)), engine.handle(Json::parse(explicitDoublet))), 0, 1e-12);
+    const char* coupledSextet = R"({"command":"spectrum","isotope":"Fe57","velocity":{"min":-10,"max":10,"channels":512},
+        "layers":[{"material":"Fe","thickness":1500,"sites":[{"magnetic_field":30,"quadrupole":-0.1,"isomer":0.1,"isotropic":true,
+        "distributions":[{"parameter":"magnetic_field","type":"discrete","delta":[-4,4],"weight":[1,3],
+                          "couplings":{"isomer":0.01,"quadrupole":0.02}}]}]}]})";
+    const char* explicitSextet = R"({"command":"spectrum","isotope":"Fe57","velocity":{"min":-10,"max":10,"channels":512},
+        "layers":[{"material":"Fe","thickness":1500,"sites":[
+        {"weight":1,"magnetic_field":26,"quadrupole":-0.18,"isomer":0.06,"isotropic":true},
+        {"weight":3,"magnetic_field":34,"quadrupole":-0.02,"isomer":0.14,"isotropic":true}]}]})";
+    checkAbs("δ₁, ε₁ (sextete): distribución acoplada = sitios discretos",
+             maxDifference(engine.handle(Json::parse(coupledSextet)), engine.handle(Json::parse(explicitSextet))), 0, 1e-12);
+    Json zero = Json::parse(coupledDoublet), none = zero;
+    zero["layers"].at(0)["sites"].at(0)["distributions"].at(0)["couplings"] = Json::parse(R"({"isomer":0})");
+    none["layers"].at(0)["sites"].at(0)["distributions"].at(0).erase("couplings");
+    check(maxDifference(engine.handle(zero), engine.handle(none)) == 0.0, "δ₁ = 0: idéntico a sin acoplamiento");
+
+    // Restricciones en spectrum: el sitio 1 con el ensanchamiento del 0 y el IS desplazado
+    const Json linked = Json::parse(R"({"command":"spectrum","isotope":"Fe57","velocity":{"min":-4,"max":4,"channels":256},
+        "layers":[{"material":"Fe2O3","thickness":2000,"sites":[
+          {"quadrupole":0.6,"isomer":0.3,"broadening":1.3,"isotropic":true},
+          {"weight":0.5,"quadrupole":1.4,"isomer":0,"isotropic":true}]}],
+        "constraints":[{"path":"/layers/0/sites/1/broadening","reference":"/layers/0/sites/0/broadening"},
+                       {"path":"/layers/0/sites/1/isomer","reference":"/layers/0/sites/0/isomer","factor":1,"offset":0.15}]})");
+    Json manual = linked;
+    manual.erase("constraints");
+    manual["layers"].at(0)["sites"].at(1)["broadening"] = 1.3;
+    manual["layers"].at(0)["sites"].at(1)["isomer"] = 0.45;
+    checkAbs("Restricción en spectrum = valores escritos a mano", maxDifference(engine.handle(linked), engine.handle(manual)), 0, 1e-14);
+    auto failsWith = [&](const char* constraints, const char* text, const std::string& name) {
+        Json bad = linked;
+        bad["constraints"] = Json::parse(constraints);
+        const Json r = engine.handle(bad);
+        check(!r["ok"].asBool() && r["error"].asString().find(text) != std::string::npos, name);
+    };
+    failsWith(R"([{"path":"/layers/0/sites/1/isomer","reference":"/layers/0/sites/0/isomer"},
+                  {"path":"/layers/0/sites/0/isomer","reference":"/layers/0/thickness"}])", "sin cadenas", "Restricción: sin cadenas");
+    failsWith(R"([{"path":"/layers/0/sites/1/isomer","reference":"/layers/0/sites/1/isomer"}])", "propia referencia",
+              "Restricción: no puede ser su propia referencia");
+    failsWith(R"([{"path":"/layers/0/sites/1/isomer","reference":"/layers/0/sites/0/isomer"},
+                  {"path":"/layers/0/sites/1/isomer","reference":"/layers/0/thickness"}])", "dos reglas", "Restricción: una regla por parámetro");
+
+    // Ajuste con una restricción: el error del ligado es |factor| × el de su referencia
+    {
+        Json model = linked;
+        model.erase("command");
+        Json req = fitRequest(model, syntheticCounts(engine, model, 1e6, nullptr),
+                              R"([{"path":"/layers/0/sites/0/broadening","value":1.0}, {"path":"/layers/0/sites/0/isomer","value":0.2}])");
+        req["options"] = Json::parse(R"({"errors":"absolute"})");
+        const Json r = engine.handle(req);
+        bool ok = r["ok"].asBool();
+        if (ok) {
+            const Json& p = r["result"]["parameters"];
+            const Json& c = r["result"]["constrained"];
+            ok = std::fabs(p[0]["value"].asNumber() - 1.3) < 0.05 * p[0]["error"].asNumber() &&
+                 std::fabs(c[0]["value"].asNumber() - p[0]["value"].asNumber()) < 1e-15 &&
+                 c[0]["error"].asNumber() == p[0]["error"].asNumber() &&
+                 std::fabs(c[1]["value"].asNumber() - p[1]["value"].asNumber() - 0.15) < 1e-12;
+        }
+        check(ok, "Ajuste con restricciones: ligados siguen a su referencia, con su error");
+        Json bad = req;
+        bad["parameters"] = Json::parse(R"([{"path":"/layers/0/sites/1/broadening"}])");
+        const Json rb = engine.handle(bad);
+        check(!rb["ok"].asBool() && rb["error"].asString().find("restringido") != std::string::npos,
+              "Ajuste: un parámetro restringido no se puede dejar libre");
+    }
+
+    // Ajuste de δ₁ en una distribución gaussiana de QS
+    {
+        const Json truth = Json::parse(R"({"isotope":"Fe57","velocity":{"min":-4,"max":4,"channels":256},
+            "layers":[{"material":"Fe2O3","thickness":3000,"sites":[{"quadrupole":0.8,"isomer":0.3,"isotropic":true,
+            "distributions":[{"parameter":"quadrupole","fwhm":0.5,"points":21,"couplings":{"isomer":0.4}}]}]}]})");
+        Json req = fitRequest(truth, syntheticCounts(engine, truth, 1e6, nullptr), R"([
+            {"path":"/layers/0/sites/0/distributions/0/couplings/isomer","value":0},
+            {"path":"/layers/0/sites/0/isomer","value":0.25}, {"path":"/layers/0/sites/0/quadrupole","value":0.7}])");
+        req["options"] = Json::parse(R"({"errors":"absolute"})");
+        const Json r = engine.handle(req);
+        double pull = 1e9;
+        if (r["ok"].asBool()) {
+            const Json& p = r["result"]["parameters"][0];
+            pull = std::fabs(p["value"].asNumber() - 0.4) / p["error"].asNumber();
+        }
+        checkAbs("Ajuste de δ₁ desde 0: |ajustado − verdadero| / σ", pull, 0, 0.05);
+    }
+
+    // Sesión: abrir, mover un control, restringir, ajustar, añadir, quitar, restaurar y cerrar
+    {
+        Json truth = linked;
+        truth.erase("command");
+        truth.erase("constraints");
+        truth["layers"].at(0)["sites"].at(1)["broadening"] = 1.3;
+        truth["layers"].at(0)["sites"].at(1)["isomer"] = 0.45;
+        Json start = truth;
+        start["layers"].at(0)["sites"].at(0)["isomer"] = 0.2;
+        Json open = Json::object();
+        open["command"] = "session_open";
+        open["model"] = start;
+        Json data = Json::object();
+        data["counts"] = Json(syntheticCounts(engine, truth, 1e6, nullptr));
+        open["data"] = data;
+        const Json o = engine.handle(open);
+        const int id = o["ok"].asBool() ? o["result"]["session"].asInt() : -1;
+        check(o["ok"].asBool() && o["result"]["spectrum"]["sites"][0].size() == 2, "Sesión: abre con la curva de cada sitio");
+        auto send = [&](const std::string& text) {
+            Json r = Json::parse(text);
+            r["session"] = id;
+            return engine.handle(r);
+        };
+        const double chiOpen = o["ok"].asBool() ? o["result"]["chi2"].asNumber() : 0;
+        const Json set = send(R"({"command":"session_set","values":{"/layers/0/sites/0/isomer":0.3}})");
+        check(set["ok"].asBool() && set["result"]["chi2"].asNumber() < 1e-3 * chiOpen,
+              "Sesión: mover un control recalcula (χ² baja al valor verdadero)");
+        const Json bad = send(R"({"command":"session_set","values":{"/layers/0/sites/0/broadening":-1}})");
+        const Json still = send(R"({"command":"session_state"})");
+        check(!bad["ok"].asBool() && still["result"]["model"]["layers"][0]["sites"][0]["broadening"].asNumber() == 1.3,
+              "Sesión: un cambio imposible da error y no cambia el estado");
+        send(R"({"command":"session_set","values":{"/layers/0/sites/0/broadening":1.0,"/layers/0/sites/0/isomer":0.25}})");
+        const Json con = send(R"({"command":"session_constrain","constraints":[
+            {"path":"/layers/0/sites/1/broadening","reference":"/layers/0/sites/0/broadening"},
+            {"path":"/layers/0/sites/1/isomer","reference":"/layers/0/sites/0/isomer","offset":0.15}]})");
+        check(con["ok"].asBool() && con["result"]["model"]["layers"][0]["sites"][1]["isomer"].asNumber() == 0.4,
+              "Sesión: las restricciones se aplican al estado");
+        const Json fit = send(R"({"command":"session_fit","parameters":[
+            {"path":"/layers/0/sites/0/broadening"},{"path":"/layers/0/sites/0/isomer"}]})");
+        bool fitOk = fit["ok"].asBool() && fit["result"]["fit"]["converged"].asBool();
+        if (fitOk) {
+            const Json& m = fit["result"]["model"]["layers"][0]["sites"];
+            fitOk = std::fabs(m[0]["broadening"].asNumber() - 1.3) < 1e-4 && std::fabs(m[1]["isomer"].asNumber() - 0.45) < 1e-5;
+        }
+        check(fitOk, "Sesión: el ajuste recupera los valores y los deja en el estado");
+        const Json add = send(R"({"command":"session_add","layer_index":0,"site":{"weight":0.1,"isomer":1.0,"quadrupole":2.0}})");
+        check(add["ok"].asBool() && add["result"]["added"].asString() == "/layers/0/sites/2" &&
+              add["result"]["spectrum"]["sites"][0].size() == 3, "Sesión: añadir un sitio");
+        // Quitar el sitio 0: desaparecen las reglas que lo usan; quitar el 1 renumera las del 2
+        send(R"({"command":"session_constrain","constraints":[
+            {"path":"/layers/0/sites/1/broadening","reference":"/layers/0/sites/0/broadening"},
+            {"path":"/layers/0/sites/2/isomer","reference":"/layers/0/sites/1/quadrupole"}]})");
+        const Json rem = send(R"({"command":"session_remove","layer_index":0,"site_index":0})");
+        bool remOk = rem["ok"].asBool() && rem["result"]["constraints"].size() == 1;
+        if (remOk) {
+            const Json& c = rem["result"]["constraints"][0];
+            remOk = c["path"].asString() == "/layers/0/sites/1/isomer" && c["reference"].asString() == "/layers/0/sites/0/quadrupole";
+        }
+        check(remOk, "Sesión: quitar un sitio quita y renumera las restricciones");
+        const Json res = send(R"({"command":"session_restore"})");
+        check(res["ok"].asBool() && res["result"]["model"]["layers"][0]["sites"].size() == 2 &&
+              res["result"]["model"]["layers"][0]["sites"][0]["isomer"].asNumber() == 0.2,
+              "Sesión: restaurar vuelve al modelo de la apertura");
+        send(R"({"command":"session_close"})");
+        const Json gone = send(R"({"command":"session_state"})");
+        check(!gone["ok"].asBool() && gone["error"].asString().find("sesión") != std::string::npos, "Sesión: cerrada, ya no existe");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -354,6 +530,7 @@ int main() {
     testPhysics(engine);
     testNexus(engine);
     testFit(engine);
+    testEditor(engine);
     std::printf("\n%d correctas, %d fallidas\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

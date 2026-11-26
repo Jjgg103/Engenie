@@ -1,5 +1,6 @@
 #include "moss/engine.hpp"
 
+#include "moss/json_path.hpp"
 #include "moss/sample.hpp"
 #include "moss/transmission.hpp"
 #include "moss/velocity.hpp"
@@ -32,6 +33,8 @@ Json Engine::handle(const Json& request) const {
             result = commandSpectrum(request);
         } else if (cmd == "fit") {
             result = commandFit(request);
+        } else if (cmd.rfind("session_", 0) == 0) {
+            result = commandSession(cmd, request);
         } else {
             throw std::runtime_error("orden desconocida: " + cmd);
         }
@@ -55,7 +58,11 @@ Json Engine::commandList() const {
     return out;
 }
 
-Json Engine::commandSpectrum(const Json& req) const {
+Json Engine::commandSpectrum(const Json& request) const {
+    // Restricciones entre parámetros: se aplican antes de leer la muestra
+    Json req = request;
+    if (const Json* c = request.find("constraints")) applyConstraints(parseConstraints(*c, req), req);
+
     Sample sample;
     for (const auto& l : req["layers"].asArray()) sample.layers.push_back(Layer::fromJson(l, materials_));
     if (sample.layers.empty()) throw std::runtime_error("spectrum: hace falta al menos una capa");
@@ -80,8 +87,9 @@ Json Engine::commandSpectrum(const Json& req) const {
     for (const auto& l : sample.layers) prepared.push_back(calc.prepare(l));
 
     // Calcula un juego de capas y lo reduce a canales y espectro plegado
-    auto evaluate = [&](const std::vector<PreparedLayer>& layers, Json& target) {
-        const std::vector<double> sampled = calc.spectrum(layers, scan.samples());
+    auto evaluate = [&](const std::vector<PreparedLayer>& layers, Json& target, double scale = 1.0) {
+        std::vector<double> sampled = calc.spectrum(layers, scan.samples());
+        for (double& x : sampled) x *= scale;
         std::vector<double> cv, ci, fv, fi;
         scan.perChannel(sampled, cv, ci);
         scan.folded(cv, ci, fv, fi);
@@ -118,6 +126,29 @@ Json Engine::commandSpectrum(const Json& req) const {
             each.push_back(one);
         }
         out["layers"] = each;
+    }
+
+    // Cada sitio solo (las curvas de las componentes): el sitio en su capa con la parte del espesor
+    // que le toca por su peso, normalizado a 1 fuera de resonancia
+    if (req.boolean("per_site", false)) {
+        Json all = Json::array();
+        for (const auto& layer : sample.layers) {
+            double total = 0.0;
+            for (const auto& s : layer.sites) total += s.weight;
+            Json sites = Json::array();
+            for (const auto& s : layer.sites) {
+                Layer one = layer;
+                one.sites = {s};
+                one.sites[0].weight = 1.0;
+                one.thicknessNm = total > 0.0 ? layer.thicknessNm * s.weight / total : 0.0;
+                const PreparedLayer p = calc.prepare(one);
+                Json curve = Json::object();
+                evaluate({p}, curve, std::exp(p.electronicThickness));
+                sites.push_back(curve);
+            }
+            all.push_back(sites);
+        }
+        out["sites"] = all;
     }
     return out;
 }

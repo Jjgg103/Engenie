@@ -56,6 +56,12 @@ const Json* Json::find(const std::string& key) const {
     return &it->second;
 }
 
+void Json::erase(const std::string& key) {
+    if (type_ != Type::Object || !obj_->count(key)) return;
+    if (obj_.use_count() > 1) obj_ = std::make_shared<Object>(*obj_);   // copia al escribir
+    obj_->erase(key);
+}
+
 double Json::number(const std::string& key, double fallback) const {
     const Json* v = find(key);
     return v ? v->asNumber() : fallback;

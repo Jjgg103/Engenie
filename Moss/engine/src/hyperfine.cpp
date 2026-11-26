@@ -67,14 +67,35 @@ Distribution Distribution::gaussian(int parameter, double fwhm, int points) {
     return Distribution(parameter, d, w);
 }
 
+void Distribution::addCoupling(int parameter, double factor) {
+    if (parameter < 0 || parameter >= HyperfineParameters::Count)
+        throw std::invalid_argument("distribución: parámetro acoplado fuera de rango");
+    if (parameter == parameter_)
+        throw std::invalid_argument(std::string("distribución: ") + HyperfineParameters::nameOf(parameter) +
+                                    " no puede acoplarse a sí mismo");
+    for (const auto& c : couplings_)
+        if (c.parameter == parameter)
+            throw std::invalid_argument(std::string("distribución: acoplamiento repetido de ") +
+                                        HyperfineParameters::nameOf(parameter));
+    couplings_.push_back({parameter, factor});
+}
+
 Distribution Distribution::fromJson(const Json& j) {
     const std::string name = j["parameter"].asString();
     const int p = HyperfineParameters::indexOf(name);
     if (p < 0) throw std::runtime_error("distribución: parámetro desconocido \"" + name + "\"");
     const std::string type = j.string("type", "gaussian");
-    if (type == "gaussian") return gaussian(p, j["fwhm"].asNumber(), j.integer("points", 31));
-    if (type == "discrete") return Distribution(p, j["delta"].asNumbers(), j["weight"].asNumbers());
-    throw std::runtime_error("distribución: tipo desconocido \"" + type + "\"");
+    Distribution d = type == "gaussian"   ? gaussian(p, j["fwhm"].asNumber(), j.integer("points", 31))
+                     : type == "discrete" ? Distribution(p, j["delta"].asNumbers(), j["weight"].asNumbers())
+                                          : throw std::runtime_error("distribución: tipo desconocido \"" + type + "\"");
+    // "couplings": {"isomer": δ₁, "quadrupole": ε₁}
+    if (const Json* c = j.find("couplings"))
+        for (const auto& [key, value] : c->asObject()) {
+            const int q = HyperfineParameters::indexOf(key);
+            if (q < 0) throw std::runtime_error("distribución: parámetro acoplado desconocido \"" + key + "\"");
+            d.addCoupling(q, value.asNumber());
+        }
+    return d;
 }
 
 // ---------------------------------------------------------------- sitio
@@ -102,6 +123,7 @@ std::vector<std::pair<double, HyperfineParameters>> HyperfineSite::expand() cons
             for (size_t k = 0; k < d.delta().size(); ++k) {
                 HyperfineParameters q = p;
                 q[d.parameter()] += d.delta()[k];
+                for (const auto& c : d.couplings()) q[c.parameter] += c.factor * d.delta()[k];
                 next.emplace_back(w * d.weight()[k], q);
             }
         out = std::move(next);

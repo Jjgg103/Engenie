@@ -8,6 +8,7 @@
 #include "moss/engine.hpp"
 #include "moss/fit.hpp"
 #include "moss/hyperfine.hpp"
+#include "moss/json_path.hpp"
 
 #include <cmath>
 #include <limits>
@@ -19,92 +20,16 @@ namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
-std::vector<std::string> splitPath(const std::string& path) {
-    std::vector<std::string> out;
-    std::string cur;
-    size_t i = path.empty() || path[0] != '/' ? 0 : 1;
-    if (i == path.size()) throw std::runtime_error("ajuste: ruta vacía");
-    for (; i <= path.size(); ++i) {
-        if (i == path.size() || path[i] == '/') {
-            // Escapes de RFC 6901: ~1 = '/', ~0 = '~'
-            std::string tok;
-            for (size_t k = 0; k < cur.size(); ++k) {
-                if (cur[k] == '~' && k + 1 < cur.size() && (cur[k + 1] == '0' || cur[k + 1] == '1')) {
-                    tok += cur[k + 1] == '0' ? '~' : '/';
-                    ++k;
-                } else {
-                    tok += cur[k];
-                }
-            }
-            out.push_back(tok);
-            cur.clear();
-        } else {
-            cur += path[i];
-        }
-    }
-    return out;
-}
-
-bool isIndex(const std::string& s) {
-    if (s.empty()) return false;
-    for (char c : s)
-        if (c < '0' || c > '9') return false;
-    return true;
-}
-
-/// Valor por defecto de un campo que falta en un sitio hiperfino (el mismo que aplica el motor).
-bool siteDefault(const std::vector<std::string>& path, double& value) {
-    if (path.size() < 2 || !isIndex(path[path.size() - 2]) || path.size() < 3 || path[path.size() - 3] != "sites")
-        return false;
-    const std::string& key = path.back();
-    if (key == "weight" || key == "broadening") { value = 1.0; return true; }
-    if (HyperfineParameters::indexOf(key) >= 0) { value = 0.0; return true; }
-    return false;
-}
-
-/// Lee el número de una ruta; si falta y es un campo de un sitio, su valor por defecto.
-double readNumber(const Json& root, const std::vector<std::string>& path, const std::string& text) {
-    const Json* cur = &root;
-    for (size_t k = 0; k < path.size(); ++k) {
-        const std::string& t = path[k];
-        if (cur->isArray()) {
-            if (!isIndex(t) || std::stoul(t) >= cur->size())
-                throw std::runtime_error("ajuste: la ruta " + text + " no existe (índice \"" + t + "\")");
-            cur = &(*cur)[size_t(std::stoul(t))];
-        } else if (cur->isObject()) {
-            const Json* next = cur->find(t);
-            if (!next) {
-                double def;
-                if (k + 1 == path.size() && siteDefault(path, def)) return def;
-                throw std::runtime_error("ajuste: la ruta " + text + " no existe (falta \"" + t + "\")");
-            }
-            cur = next;
-        } else {
-            throw std::runtime_error("ajuste: la ruta " + text + " atraviesa un valor que no es lista ni objeto"
-                                     " (para ajustar un campo del material, escríbalo como {\"base\": …})");
-        }
-    }
-    if (!cur->isNumber()) throw std::runtime_error("ajuste: la ruta " + text + " no es un número");
-    return cur->asNumber();
-}
-
-void writeNumber(Json& root, const std::vector<std::string>& path, double value) {
-    Json* cur = &root;
-    for (size_t k = 0; k + 1 < path.size(); ++k)
-        cur = cur->isArray() ? &cur->at(size_t(std::stoul(path[k]))) : &(*cur)[path[k]];
-    if (cur->isArray()) cur->at(size_t(std::stoul(path.back()))) = Json(value);
-    else (*cur)[path.back()] = Json(value);
-}
-
 /// Escala típica del parámetro (para el paso de la derivada) y límites físicos por defecto.
-void defaults(const std::vector<std::string>& path, double& scale, double& lower, double& upper) {
-    const std::string& key = path.back();
-    bool inDistribution = false;
-    for (const auto& t : path) inDistribution |= t == "distributions";
+void defaults(const JsonPath& path, double& scale, double& lower, double& upper) {
+    const std::string& key = path.key();
+    bool inDistribution = false, coupling = false;
+    for (const auto& t : path.tokens()) { inDistribution |= t == "distributions"; coupling |= t == "couplings"; }
     scale = 1.0;
     lower = -kInf;
     upper = kInf;
-    if (key == "isomer" || key == "isomer_shift" || key == "quadrupole") scale = 0.1;
+    if (coupling) scale = 0.01;   // δ₁, ε₁: sin límites
+    else if (key == "isomer" || key == "isomer_shift" || key == "quadrupole") scale = 0.1;
     else if (key == "quadrupole_asymmetry") { scale = 0.1; lower = 0.0; upper = 1.0; }
     else if (key == "weight") { scale = 0.1; lower = 0.0; }
     // Anchuras en unidades de Γ: por debajo de la natural no son físicas y harían la rejilla interna
@@ -135,6 +60,9 @@ Json Engine::commandFit(const Json& req) const {
     Json base = req["model"];
     if (!base.isObject()) throw std::runtime_error("fit: \"model\" debe ser la petición de spectrum");
     base["per_layer"] = false;
+    base["per_site"] = false;
+    const std::vector<Constraint> constraints =
+        base.find("constraints") ? parseConstraints(base["constraints"], base) : std::vector<Constraint>{};
 
     // Datos
     const Json& data = req["data"];
@@ -153,7 +81,7 @@ Json Engine::commandFit(const Json& req) const {
     // Parámetros: los del modelo (rutas) y la línea base
     struct Binding {
         enum Kind { Path, Counts, Slope, Curvature } kind;
-        std::vector<std::string> path;
+        JsonPath path;
         double start;
     };
     std::vector<Binding> bindings;
@@ -162,13 +90,17 @@ Json Engine::commandFit(const Json& req) const {
     if (const Json* list = req.find("parameters"))
         for (const auto& spec : list->asArray()) {
             const std::string text = spec["path"].asString();
-            Binding b{Binding::Path, splitPath(text), 0.0};
+            Binding b{Binding::Path, JsonPath(text), 0.0};
             for (const auto& other : bindings)
                 if (other.path == b.path) throw std::runtime_error("fit: la ruta " + text + " está repetida");
-            b.start = readNumber(base, b.path, text);   // comprueba la ruta antes de escribir
+            for (const auto& c : constraints)
+                if (c.target == b.path)
+                    throw std::runtime_error("fit: " + text + " está restringido a " + c.reference.text() +
+                                             ": ajuste la referencia");
+            b.start = b.path.read(base);   // comprueba la ruta antes de escribir
             if (const Json* v = spec.find("value")) {
                 b.start = v->asNumber();
-                writeNumber(base, b.path, b.start);
+                b.path.write(base, b.start);
             }
             double scale, lo, hi;
             defaults(b.path, scale, lo, hi);
@@ -253,7 +185,7 @@ Json Engine::commandFit(const Json& req) const {
         bl[2] = fixed[2];
         for (size_t j = 0; j < bindings.size(); ++j) {
             switch (bindings[j].kind) {
-            case Binding::Path: writeNumber(request, bindings[j].path, p[j]); break;
+            case Binding::Path: bindings[j].path.write(request, p[j]); break;
             case Binding::Counts: bl[0] = p[j]; break;
             case Binding::Slope: bl[1] = p[j]; break;
             case Binding::Curvature: bl[2] = p[j]; break;
@@ -328,7 +260,27 @@ Json Engine::commandFit(const Json& req) const {
     out["correlation"] = matrixJson(cor);
 
     double bl[3];
-    out["model"] = apply(fr.value, bl);   // petición de spectrum con los valores ajustados
+    // Petición de spectrum con los valores ajustados (y los restringidos ya calculados)
+    Json fitted = apply(fr.value, bl);
+    applyConstraints(constraints, fitted);
+    fitted.erase("per_layer");
+    fitted.erase("per_site");
+    out["model"] = fitted;
+
+    // Parámetros restringidos: su error es |factor| por el de la referencia, si se ajustó
+    Json derived = Json::array();
+    for (const auto& c : constraints) {
+        Json e = Json::object();
+        e["path"] = c.target.text();
+        e["reference"] = c.reference.text();
+        e["value"] = c.target.read(fitted);
+        e["error"] = Json();
+        for (size_t j = 0; j < bindings.size(); ++j)
+            if (bindings[j].kind == Binding::Path && bindings[j].path == c.reference && err[j] > 0.0)
+                e["error"] = std::fabs(c.factor) * err[j];
+        derived.push_back(e);
+    }
+    out["constrained"] = derived;
     Json baseline = Json::object();
     baseline["counts"] = bl[0];
     baseline["slope"] = bl[1];

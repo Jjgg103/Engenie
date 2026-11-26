@@ -31,8 +31,15 @@ struct HyperfineParameters {
 };
 
 /// Distribución discreta de un parámetro: desplazamientos respecto al valor del sitio y pesos.
+/// Acoplamientos (δ₁, ε₁ del Mod Simple de Interactive_Moss y de Recoil): en cada punto, otros
+/// parámetros se desplazan en proporción al distribuido, p. ej. IS = IS medio + δ₁·(QS − QS medio).
 class Distribution {
 public:
+    struct Coupling {
+        int parameter;
+        double factor;   // unidades del acoplado por unidad del distribuido
+    };
+
     Distribution(int parameter, std::vector<double> delta, std::vector<double> weight);
     /// Gaussiana como la de Nexus: `points` puntos equiespaciados en ±3σ, σ = FWHM / (2√(2 ln 2)).
     static Distribution gaussian(int parameter, double fwhm, int points);
@@ -41,9 +48,12 @@ public:
     int parameter() const { return parameter_; }
     const std::vector<double>& delta() const { return delta_; }
     const std::vector<double>& weight() const { return weight_; }   // normalizados a suma 1
+    const std::vector<Coupling>& couplings() const { return couplings_; }
+    void addCoupling(int parameter, double factor);
 
 private:
     int parameter_;
+    std::vector<Coupling> couplings_;
     std::vector<double> delta_, weight_;
 };
 
