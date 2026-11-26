@@ -1,11 +1,12 @@
-# Compilación del motor C++ (CMake / CLion)
-engine/build/
-engine/cmake-build-*/
+# Compilación de los motores C++ (CMake / CLion)
+**/engine/build/
+**/engine/cmake-build-*/
 .idea/
+**/.idea/
 
-# Compilación del simulador C# (dotnet / Rider)
-sim/**/bin/
-sim/**/obj/
+# Compilación de los simuladores C# (dotnet / Rider)
+**/sim/**/bin/
+**/sim/**/obj/
 *.user
 .vs/
 
