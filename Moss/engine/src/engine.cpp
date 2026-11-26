@@ -5,6 +5,8 @@
 #include "moss/transmission.hpp"
 #include "moss/velocity.hpp"
 
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 
 namespace moss {
@@ -15,6 +17,11 @@ Engine::Engine(const std::string& dataDir) : dataDir_(dataDir) {
     isotopes_.load(dataDir + "/isotopes.json");
     materials_.load(dataDir + "/materials.json");
     elements_.load(dataDir + "/elements.json");
+    // Datos del análisis de espectros experimentales (opcionales: sin ellos, solo falla "analyze")
+    std::ifstream fp(dataDir + "/fingerprints.txt", std::ios::binary);
+    if (fp) fingerprintLibrary_.assign(std::istreambuf_iterator<char>(fp), std::istreambuf_iterator<char>());
+    std::ifstream phys(dataDir + "/material_physics.json");
+    if (phys) physics_ = analysis::MaterialPhysics::load(dataDir + "/material_physics.json");
 }
 
 Json Engine::handle(const Json& request) const {
@@ -33,6 +40,14 @@ Json Engine::handle(const Json& request) const {
             result = commandSpectrum(request);
         } else if (cmd == "fit") {
             result = commandFit(request);
+        } else if (cmd == "prepare") {
+            result = commandPrepare(request);
+        } else if (cmd == "analyze") {
+            result = commandAnalyze(request);
+        } else if (cmd == "refine") {
+            result = commandRefine(request);
+        } else if (cmd == "compare") {
+            result = commandCompare(request);
         } else if (cmd.rfind("session_", 0) == 0) {
             result = commandSession(cmd, request);
         } else {

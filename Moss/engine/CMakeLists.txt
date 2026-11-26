@@ -27,6 +27,10 @@ set(MOSS_SOURCES
     src/fit.cpp
     src/engine_fit.cpp
     src/engine_session.cpp
+    src/analysis_math.cpp
+    src/analysis.cpp
+    src/fingerprints.cpp
+    src/engine_analysis.cpp
     src/moss_api.cpp
 )
 

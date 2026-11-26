@@ -4,8 +4,10 @@
 // Petición:  {"id": <opcional>, "command": "<orden>", ...parámetros}
 // Respuesta: {"id": <el mismo>, "ok": true, "result": {...}}  o  {"id": ..., "ok": false, "error": "..."}
 //
-// Órdenes: "version", "list", "spectrum", "fit" y las de la sesión del editor de componentes,
+// Órdenes: "version", "list", "spectrum", "fit", las del análisis de espectros experimentales
+// ("prepare", "analyze", "refine", "compare") y las de la sesión del editor de componentes,
 // "session_*" (ver docs/protocolo.md).
+#include "moss/fingerprints.hpp"
 #include "moss/isotope.hpp"
 #include "moss/json.hpp"
 #include "moss/material.hpp"
@@ -36,6 +38,19 @@ private:
     Json commandSpectrum(const Json& req) const;
     Json commandFit(const Json& req) const;   // engine_fit.cpp
     Json commandSession(const std::string& cmd, const Json& req) const;   // engine_session.cpp
+
+    // Análisis de espectros experimentales (engine_analysis.cpp)
+    struct AnalysisRun;
+    AnalysisRun runAnalysis(const Json& req) const;
+    Json commandPrepare(const Json& req) const;
+    Json commandAnalyze(const Json& req) const;
+    Json commandRefine(const Json& req) const;
+    Json commandCompare(const Json& req) const;
+    Json refine(const AnalysisRun& run, size_t model, size_t hypothesis) const;
+    std::vector<analysis::Fingerprint> fingerprints(const Json& req) const;
+
+    analysis::MaterialPhysics physics_;
+    std::string fingerprintLibrary_;   // texto de data/fingerprints.txt
 
     // Sesiones del editor de componentes: estado que vive entre peticiones
     struct Session;

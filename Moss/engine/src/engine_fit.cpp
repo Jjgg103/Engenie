@@ -1,10 +1,11 @@
 // Orden "fit": ajuste de un espectro medido (cuentas por canal) con el modelo de "spectrum".
 //
 // Los parámetros libres se señalan con rutas JSON (RFC 6901) dentro de la petición del modelo,
-// p. ej. "/layers/0/sites/1/magnetic_field". La línea base son tres parámetros más del ajuste:
-//     N(v) = B · (1 + s·v + c·v²) · I(v) / e^(−μd),
+// p. ej. "/layers/0/sites/1/magnetic_field". La línea base son cuatro parámetros más del ajuste:
+//     N(v) = B · (1 + s·v + c·v²) · [(1 − β) · I(v) / e^(−μd) + β],
 // con I la intensidad de "spectrum" y e^(−μd) su valor fuera de resonancia: B son las cuentas
-// fuera de resonancia, aunque cambie el espesor.
+// fuera de resonancia, aunque cambie el espesor, y β la fracción de ellas que no es resonante
+// (fondo: rayos X, radiación dispersada…), como el "background" de Nexus.
 #include "moss/engine.hpp"
 #include "moss/fit.hpp"
 #include "moss/hyperfine.hpp"
@@ -80,7 +81,7 @@ Json Engine::commandFit(const Json& req) const {
 
     // Parámetros: los del modelo (rutas) y la línea base
     struct Binding {
-        enum Kind { Path, Counts, Slope, Curvature } kind;
+        enum Kind { Path, Counts, Slope, Curvature, Background } kind;
         JsonPath path;
         double start;
     };
@@ -116,10 +117,12 @@ Json Engine::commandFit(const Json& req) const {
         }
 
     const Json baselineSpec = req.find("baseline") ? req["baseline"] : Json::object();
-    double fixed[3] = {0.0, baselineSpec.number("slope", 0.0), baselineSpec.number("curvature", 0.0)};
+    double fixed[4] = {0.0, baselineSpec.number("slope", 0.0), baselineSpec.number("curvature", 0.0),
+                       baselineSpec.number("background", 0.0)};
     const bool fitCounts = baselineSpec.boolean("fit", true);
     const bool fitSlope = baselineSpec.boolean("fit_slope", false);
     const bool fitCurvature = baselineSpec.boolean("fit_curvature", false);
+    const bool fitBackground = baselineSpec.boolean("fit_background", false);
 
     // Una evaluación del modelo: intensidad normalizada a 1 fuera de resonancia en los puntos de los datos
     bool useChannels = false;
@@ -156,7 +159,7 @@ Json Engine::commandFit(const Json& req) const {
     } else {
         double num = 0.0, den = 0.0;
         for (size_t i = 0; i < y.size(); ++i) {
-            const double m = polynomial(i, fixed[1], fixed[2]) * I0[i];
+            const double m = polynomial(i, fixed[1], fixed[2]) * ((1.0 - fixed[3]) * I0[i] + fixed[3]);
             num += y[i] * m / (sigma[i] * sigma[i]);
             den += m * m / (sigma[i] * sigma[i]);
         }
@@ -170,12 +173,14 @@ Json Engine::commandFit(const Json& req) const {
         p.value = value;
         p.step = 1e-3 * std::max(std::fabs(value), scale);
         if (kind == Binding::Counts) p.lower = 0.0;
+        if (kind == Binding::Background) { p.lower = 0.0; p.upper = 0.99; }
         params.push_back(p);
         specs.push_back(Json::object());
     };
     if (fitCounts) addBaseline(Binding::Counts, "baseline.counts", fixed[0], 1.0);
     if (fitSlope) addBaseline(Binding::Slope, "baseline.slope", fixed[1], 1e-4);
     if (fitCurvature) addBaseline(Binding::Curvature, "baseline.curvature", fixed[2], 1e-5);
+    if (fitBackground) addBaseline(Binding::Background, "baseline.background", fixed[3], 0.01);
 
     // Petición del modelo y coeficientes de la línea base para un vector de parámetros
     auto apply = [&](const std::vector<double>& p, double* bl) {
@@ -183,22 +188,24 @@ Json Engine::commandFit(const Json& req) const {
         bl[0] = fixed[0];
         bl[1] = fixed[1];
         bl[2] = fixed[2];
+        bl[3] = fixed[3];
         for (size_t j = 0; j < bindings.size(); ++j) {
             switch (bindings[j].kind) {
             case Binding::Path: bindings[j].path.write(request, p[j]); break;
             case Binding::Counts: bl[0] = p[j]; break;
             case Binding::Slope: bl[1] = p[j]; break;
             case Binding::Curvature: bl[2] = p[j]; break;
+            case Binding::Background: bl[3] = p[j]; break;
             }
         }
         return request;
     };
 
     const FitModel model = [&](const std::vector<double>& p) {
-        double bl[3];
+        double bl[4];
         const Json request = apply(p, bl);
         std::vector<double> m = shape(request, nullptr);
-        for (size_t i = 0; i < m.size(); ++i) m[i] *= bl[0] * polynomial(i, bl[1], bl[2]);
+        for (size_t i = 0; i < m.size(); ++i) m[i] = bl[0] * polynomial(i, bl[1], bl[2]) * ((1.0 - bl[3]) * m[i] + bl[3]);
         return m;
     };
 
@@ -207,6 +214,9 @@ Json Engine::commandFit(const Json& req) const {
     options.maxIterations = opt.integer("max_iterations", options.maxIterations);
     options.edmTolerance = opt.number("tolerance", options.edmTolerance);
     options.threads = opt.integer("threads", options.threads);
+    options.ftol = opt.number("ftol", options.ftol);
+    options.xtol = opt.number("xtol", options.xtol);
+    options.stallTolerance = opt.number("stall", options.stallTolerance);
     const std::string errors = opt.string("errors", "scaled");
     if (errors != "scaled" && errors != "absolute")
         throw std::runtime_error("fit: options.errors debe ser \"scaled\" o \"absolute\"");
@@ -259,7 +269,7 @@ Json Engine::commandFit(const Json& req) const {
     out["covariance"] = matrixJson(cov);
     out["correlation"] = matrixJson(cor);
 
-    double bl[3];
+    double bl[4];
     // Petición de spectrum con los valores ajustados (y los restringidos ya calculados)
     Json fitted = apply(fr.value, bl);
     applyConstraints(constraints, fitted);
@@ -285,6 +295,7 @@ Json Engine::commandFit(const Json& req) const {
     baseline["counts"] = bl[0];
     baseline["slope"] = bl[1];
     baseline["curvature"] = bl[2];
+    baseline["background"] = bl[3];
     out["baseline"] = baseline;
 
     std::vector<double> residual(y.size());

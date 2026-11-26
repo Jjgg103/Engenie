@@ -4,6 +4,7 @@
 // no se puede calcular, la sesión se queda como estaba y la respuesta trae el error.
 //
 //   session_open       {model, data?, baseline?}            → id y estado
+//   session_load       {como refine}                        refina un candidato del análisis y abre la sesión
 //   session_state      {session}                            → estado
 //   session_set        {session, values?, model?, baseline?} cambia valores (rutas) o el modelo entero
 //   session_constrain  {session, constraints}               sustituye las restricciones
@@ -26,8 +27,8 @@ struct Engine::Session {
     Json model;        // petición de spectrum, con sus "constraints"
     Json original;     // el de la apertura
     Json data;         // {"counts": […], "sigma": […]} o null
-    double baseline[3] = {0.0, 0.0, 0.0};   // cuentas fuera de resonancia, pendiente, curvatura
-    double originalBaseline[3] = {0.0, 0.0, 0.0};
+    double baseline[4] = {0.0, 0.0, 0.0, 0.0};   // cuentas fuera de resonancia, pendiente, curvatura, fondo
+    double originalBaseline[4] = {0.0, 0.0, 0.0, 0.0};
     int fitted = 0;    // parámetros con error del último ajuste (grados de libertad)
 };
 
@@ -121,6 +122,7 @@ Json Engine::sessionState(const Session& s) const {
     bl["counts"] = s.baseline[0];
     bl["slope"] = s.baseline[1];
     bl["curvature"] = s.baseline[2];
+    bl["background"] = s.baseline[3];
     out["baseline"] = bl;
     out["layer_info"] = r["layer_info"];
 
@@ -142,7 +144,7 @@ Json Engine::sessionState(const Session& s) const {
         double chi2 = 0.0;
         for (size_t i = 0; i < y.size(); ++i) {
             const double b = s.baseline[0] * (1.0 + s.baseline[1] * v[i] + s.baseline[2] * v[i] * v[i]);
-            fit[i] = b * I[i];
+            fit[i] = b * ((1.0 - s.baseline[3]) * I[i] + s.baseline[3]);
             normalized[i] = b != 0.0 ? y[i] / b : 0.0;
             residual[i] = (y[i] - fit[i]) / sigma[i];
             chi2 += residual[i] * residual[i];
@@ -161,6 +163,29 @@ Json Engine::sessionState(const Session& s) const {
 }
 
 Json Engine::commandSession(const std::string& cmd, const Json& req) const {
+    if (cmd == "session_load") {
+        // El "cargar" del editor de Interactive_Moss: refina un candidato del análisis y abre una
+        // sesión con el resultado (modelo, datos y línea base)
+        const Json r = commandRefine(req);
+        Json open = Json::object();
+        open["command"] = "session_open";
+        open["model"] = r["model"];
+        open["data"] = r["data"];
+        open["baseline"] = r["baseline"];
+        Json state = commandSession("session_open", open);
+        {
+            // Los grados de libertad del estado: los parámetros del refinamiento
+            std::lock_guard<std::mutex> lock(sessionMutex_);
+            Session& s = *sessions_.at(state["session"].asInt());
+            s.fitted = int(r["parameters_count"].asNumber());
+            state = sessionState(s);
+        }
+        Json refinement = r;
+        refinement.erase("model");
+        refinement.erase("data");
+        state["refinement"] = refinement;
+        return state;
+    }
     std::lock_guard<std::mutex> lock(sessionMutex_);
 
     if (cmd == "session_open") {
@@ -177,6 +202,7 @@ Json Engine::commandSession(const std::string& cmd, const Json& req) const {
         const Json bl = req.find("baseline") ? req["baseline"] : Json::object();
         s->baseline[1] = bl.number("slope", 0.0);
         s->baseline[2] = bl.number("curvature", 0.0);
+        s->baseline[3] = bl.number("background", 0.0);
         if (const Json* c = bl.find("counts")) {
             s->baseline[0] = c->asNumber();
         } else if (!s->data.isNull()) {
@@ -198,7 +224,7 @@ Json Engine::commandSession(const std::string& cmd, const Json& req) const {
         constraintsOf(s->model);   // comprueba las restricciones
         s->id = nextSession_;
         s->original = s->model;
-        std::copy(s->baseline, s->baseline + 3, s->originalBaseline);
+        std::copy(s->baseline, s->baseline + 4, s->originalBaseline);
         Json state = sessionState(*s);   // falla aquí si el modelo no se puede calcular
         ++nextSession_;
         sessions_[s->id] = s;
@@ -243,6 +269,7 @@ Json Engine::commandSession(const std::string& cmd, const Json& req) const {
             next.baseline[0] = bl->number("counts", next.baseline[0]);
             next.baseline[1] = bl->number("slope", next.baseline[1]);
             next.baseline[2] = bl->number("curvature", next.baseline[2]);
+            next.baseline[3] = bl->number("background", next.baseline[3]);
         }
     } else if (cmd == "session_constrain") {
         const Json& list = req["constraints"];
@@ -259,6 +286,7 @@ Json Engine::commandSession(const std::string& cmd, const Json& req) const {
         bl["counts"] = next.baseline[0];
         if (!bl.contains("slope")) bl["slope"] = next.baseline[1];
         if (!bl.contains("curvature")) bl["curvature"] = next.baseline[2];
+        if (!bl.contains("background")) bl["background"] = next.baseline[3];
         f["baseline"] = bl;
         if (const Json* o = req.find("options")) f["options"] = *o;
         const Json r = commandFit(f);
@@ -266,6 +294,7 @@ Json Engine::commandSession(const std::string& cmd, const Json& req) const {
         next.baseline[0] = r["baseline"]["counts"].asNumber();
         next.baseline[1] = r["baseline"]["slope"].asNumber();
         next.baseline[2] = r["baseline"]["curvature"].asNumber();
+        next.baseline[3] = r["baseline"]["background"].asNumber();
         next.fitted = 0;
         for (const auto& p : r["parameters"].asArray()) next.fitted += p.find("error") ? 1 : 0;
         Json summary = Json::object();
@@ -310,7 +339,7 @@ Json Engine::commandSession(const std::string& cmd, const Json& req) const {
     } else if (cmd == "session_restore") {
         // Vuelve al modelo de la apertura con las restricciones actuales que sigan valiendo en él
         next.model = s.original;
-        std::copy(s.originalBaseline, s.originalBaseline + 3, next.baseline);
+        std::copy(s.originalBaseline, s.originalBaseline + 4, next.baseline);
         next.fitted = 0;
         Json valid = Json::array();
         if (s.model.contains("constraints"))

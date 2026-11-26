@@ -1,0 +1,101 @@
+{
+ "_source": "Interactive_Moss: DebyeMateriales.txt (temperatura de Debye, K) y MagnetismoMateriales.txt (espín del ion magnético y temperatura de orden, K). Para pasar las huellas a otra temperatura.",
+ "debye": {
+  "Dy": 185.6,
+  "Eu": 119.1,
+  "Fe": 435.4,
+  "Fe2O3": 431.6,
+  "Fe2O3_enriched": 431.6,
+  "Fe3O4": 435.4,
+  "Fe3O4_enriched": 435.4,
+  "Fe_enriched": 435.4,
+  "Ge": 406.2,
+  "Ir": 312.4,
+  "Ni": 347.8,
+  "Py": 435.4,
+  "Py_enriched": 395.1,
+  "Ru": 539.0,
+  "SS_enriched": 395.1,
+  "Sb": 212.7,
+  "Sc": 479.7,
+  "Sm": 185.6,
+  "Sn": 129.6,
+  "SnO": 203.9,
+  "SnO2": 346.7,
+  "SnO2_enriched": 346.7,
+  "SnO_enriched": 203.9,
+  "Sn_enriched": 129.6,
+  "Ta": 265.9,
+  "Te": 153.8,
+  "Zn": 239.0,
+  "hematite": 431.6,
+  "hematite_enriched": 431.6,
+  "magnetite": 435.4,
+  "magnetite_enriched": 435.4,
+  "permalloy": 435.4,
+  "permalloy_enriched": 395.1,
+  "stainless_steel_enriched": 395.1
+ },
+ "magnetism": {
+  "Fe": {
+   "spin": 1.0,
+   "order": 1043.0
+  },
+  "Fe_enriched": {
+   "spin": 1.0,
+   "order": 1043.0
+  },
+  "Fe2O3": {
+   "spin": 2.5,
+   "order": 956.0
+  },
+  "Fe2O3_enriched": {
+   "spin": 2.5,
+   "order": 956.0
+  },
+  "hematite": {
+   "spin": 2.5,
+   "order": 956.0
+  },
+  "hematite_enriched": {
+   "spin": 2.5,
+   "order": 956.0
+  },
+  "Fe3O4": {
+   "spin": 2.5,
+   "order": 858.0
+  },
+  "Fe3O4_enriched": {
+   "spin": 2.5,
+   "order": 858.0
+  },
+  "magnetite": {
+   "spin": 2.5,
+   "order": 858.0
+  },
+  "magnetite_enriched": {
+   "spin": 2.5,
+   "order": 858.0
+  },
+  "Py": {
+   "spin": 1.0,
+   "order": 843.0
+  },
+  "Py_enriched": {
+   "spin": 1.0,
+   "order": 843.0
+  },
+  "permalloy": {
+   "spin": 1.0,
+   "order": 843.0
+  },
+  "permalloy_enriched": {
+   "spin": 1.0,
+   "order": 843.0
+  },
+  "Ni": {
+   "spin": 0.5,
+   "order": 627.0
+  }
+ }
+}

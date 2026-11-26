@@ -5,9 +5,15 @@
 //  4. Ajuste (Levenberg–Marquardt): problemas con solución exacta, espectros sintéticos y la
 //     estadística de los errores (pulls) con ruido de Poisson.
 //  5. Editor de componentes: acoplamientos δ₁, ε₁, restricciones entre parámetros y la sesión.
+//  6. Análisis de espectros experimentales frente a analisis.py y refinar.py de Interactive_Moss
+//     (reference/analysis_cases.json, generado con make_analysis_references.py). Con MOSS_SPECTRA
+//     (carpeta con Fe221205.txt y beta-hematina-acuoso-rt.txt), también los espectros reales.
 #include "moss/angular_momentum.hpp"
 #include "moss/complex_matrix.hpp"
+#include "moss/analysis.hpp"
+#include "moss/analysis_math.hpp"
 #include "moss/engine.hpp"
+#include "moss/fingerprints.hpp"
 #include "moss/fit.hpp"
 #include "moss/hyperfine.hpp"
 #include "moss/json.hpp"
@@ -18,6 +24,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <random>
 #include <string>
 
@@ -521,6 +530,146 @@ void testEditor(const Engine& engine) {
     }
 }
 
+// Doblete en forma canónica (QS ≥ 0; con QS < 0 y razón r es el mismo con QS > 0 y razón 1/r)
+std::vector<double> canonical(const Json& types, std::vector<double> x) {
+    size_t i = 2;
+    for (const auto& t : types.asArray()) {
+        const auto type = analysis::typeFromName(t.asString());
+        const auto& ps = analysis::parameters(type);
+        if (analysis::baseType(type) == analysis::Type::Doublet && x[i + 1] < 0) {
+            x[i + 1] = -x[i + 1];
+            x[i + ps.size() - 1] = 1 / x[i + ps.size() - 1];
+        }
+        i += ps.size();
+    }
+    return x;
+}
+
+void compareAnalysis(const Engine& engine, const std::string& name, const Json& request, const Json& python,
+                     double& worstPull) {
+    Json req = request;
+    req["command"] = "analyze";
+    const auto t0 = std::chrono::steady_clock::now();
+    const Json r = engine.handle(req);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (!r["ok"].asBool()) { check(false, name + ": " + r["error"].asString()); return; }
+    const Json& mm = r["result"]["models"][0];
+    const Json& pm = python["models"][0];
+    auto materials = [](const Json& m) { return m["hypotheses"].size() ? m["hypotheses"][0]["materials"].dump() : std::string("-"); };
+    const bool same = mm["types"].dump() == pm["types"].dump() && mm["verdict"].asString() == pm["verdict"].asString() &&
+                      materials(mm) == materials(pm) && r["result"]["models"].size() == python["models"].size();
+    double pull = 1e9;
+    if (mm["types"].dump() == pm["types"].dump()) {
+        pull = 0;
+        const auto a = canonical(mm["types"], mm["x"].asNumbers()), b = canonical(pm["types"], pm["x"].asNumbers());
+        const auto s = pm["sigma"].asNumbers();
+        for (size_t i = 0; i < a.size(); ++i)
+            if (s[i] > 0) pull = std::max(pull, std::fabs(a[i] - b[i]) / s[i]);
+    }
+    worstPull = std::max(worstPull, pull);
+    char text[200];
+    std::snprintf(text, sizeof text, "%s: %s, %s %s (%.0f ms)", name.c_str(), mm["types"].dump().c_str(),
+                  mm["verdict"].asString().c_str(), materials(mm).c_str(), ms);
+    check(same && pull < 0.05, text, pull, 0);
+}
+
+void testAnalysis(const Engine& engine) {
+    std::puts("-- Análisis de espectros experimentales (frente a analisis.py y refinar.py)");
+    using namespace analysis;
+
+    // Piezas numéricas frente a scipy
+    checkAbs("Voigt (σ = 0.2, γ = 0.05) frente a scipy", amath::voigtProfile(0.3, 0.2, 0.05) / 0.6773255280649756 - 1, 0, 1e-8);
+    checkAbs("χ² sf(50; 30) frente a scipy", amath::chi2Survival(50, 30), 0.01240206071890054, 1e-13);
+    checkAbs("Brent acotado frente a scipy", amath::minimizeBounded([](double x) { return (x - 0.7) * (x - 0.7) + std::sin(3 * x); }, 0, 3, 1e-3),
+             1.4073002368618484, 1e-12);
+    checkAbs("Lamb–Mössbauer de Fe2O3 a 295 K (fisica.py)", amath::lambMoessbauer(295, 431.6, 14412.497, 56.9353928), 0.7957189102668233, 1e-13);
+    checkAbs("Doppler de segundo orden (fisica.py)", amath::secondOrderDoppler(295, 431.6, 56.9353928), -0.2380519253468088, 1e-13);
+    checkAbs("Imanación de Brillouin S = 5/2 (fisica.py)", amath::reducedMagnetization(295, 956, 2.5), 0.9711024682108644, 1e-13);
+
+    // Huellas a otra temperatura (las pruebas de analisis.py)
+    const MaterialPhysics physics = MaterialPhysics::load(kRoot + "/data/material_physics.json");
+    std::ifstream in(kRoot + "/data/fingerprints.txt");
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto library = parseFingerprints(text, physics);
+    auto get = [&](const std::string& n) -> const Fingerprint& {
+        for (const auto& f : library) if (f.name == n) return f;
+        throw std::runtime_error("sin huella " + n);
+    };
+    const double mFe = 56.9353928;
+    const auto& magnetite = get("magnetita");
+    check(magnetite.sites.size() == 2 && *magnetite.sites[0].weight == 1 && *magnetite.sites[1].weight == 2, "Huellas: pesos de la magnetita");
+    const auto m600 = magnetite.sitesAt(600, mFe);
+    check(m600 && (*m600)[0].p[Field] < 49.0 - 3 && (*m600)[0].p[IS] < 0.27 - 0.1, "Huellas: magnetita a 600 K (campo e IS bajan)");
+    check(!magnetite.sitesAt(900, mFe) && !get("hematita").sitesAt(80, mFe), "Huellas: fuera de su validez (Curie, Morin)");
+    const auto alpha = get("alfa-Fe").sitesAt(4.2, mFe);
+    checkAbs("Huellas: α-Fe a 4.2 K con Kuz'min (33.9 T)", (*alpha)[0].p[Field], 33.9, 0.3);
+    const auto goethite = get("goethita").sitesAt(295, mFe);
+    check(goethite && (*goethite)[0].p[Field] > 33 && (*goethite)[0].p[Field] < 38 && std::fabs((*goethite)[0].p[IS] - 0.38) < 0.04,
+          "Huellas: goethita de 4.2 K a temperatura ambiente");
+    const auto parsed = parseFingerprints("x = - ; Fe57 ; sextete 0.37(2) -0.2 51.7(5) | doblete 0.3 29.0(15) @2", physics);
+    check(std::fabs(*parsed[0].sites[0].s[IS] - 0.02) < 1e-15 && std::fabs(*parsed[0].sites[0].s[Field] - 0.5) < 1e-15 &&
+          !parsed[0].sites[0].s[QS] && std::fabs(*parsed[0].sites[1].s[QS] - 1.5) < 1e-15 && *parsed[0].sites[1].weight == 2,
+          "Huellas: valores con incertidumbre 0.37(2), 29.0(15) y pesos");
+
+    // Los escenarios de tests/test_analisis.py frente al original
+    const Json doc = Json::parseFile(kRoot + "/reference/analysis_cases.json");
+    double worst = 0;
+    for (const auto& c : doc["cases"].asArray()) compareAnalysis(engine, c["name"].asString(), c["request"], c["python"], worst);
+    if (const char* dir = std::getenv("MOSS_SPECTRA")) {
+        for (const auto& c : doc["real"].asArray()) {
+            Json req = Json::object();
+            Json spec = Json::object();
+            spec["file"] = std::string(dir) + "/" + c["file"].asString();
+            req["spectrum"] = spec;
+            Json cal = c["calibration"];
+            if (cal.contains("file")) cal["file"] = std::string(dir) + "/" + cal["file"].asString();
+            req["calibration"] = cal;
+            req["options"] = c["options"];
+            compareAnalysis(engine, c["name"].asString(), req, c["python"], worst);
+        }
+    } else {
+        std::puts("   (espectros reales: defina MOSS_SPECTRA para compararlos)");
+    }
+    checkAbs("Análisis: peor |Moss − original| / σ de todos los parámetros", worst, 0, 0.05);
+
+    // Refinamiento frente a refinar.py (Nexus): fracciones de cada fase, χ²_ν y χ² de las huellas
+    for (const auto& c : doc["cases"].asArray()) {
+        if (!c["python"].contains("refine")) continue;
+        Json an = c["request"];
+        an["command"] = "analyze";
+        Json req = Json::object();
+        req["command"] = "refine";
+        req["analysis"] = engine.handle(an)["result"];
+        const Json r = engine.handle(req);
+        const Json& py = c["python"]["refine"];
+        if (!r["ok"].asBool()) { check(false, c["name"].asString() + " (refinar): " + r["error"].asString()); continue; }
+        const Json& phases = r["result"]["phases"];
+        double df = 0;
+        for (size_t j = 0; j < phases.size(); ++j)
+            df = std::max(df, std::fabs(phases[j]["fraction"]["value"].asNumber() - py["fractions"][j].asNumber()));
+        const std::string name = c["name"].asString() + " (refinar)";
+        check(r["result"]["converged"].asBool() && phases.size() == py["phases"].size(), name + ": converge, mismas fases");
+        checkAbs(name + ": fracciones", df, 0, 0.005);
+        if (c["name"].asString() == "nexus_SnO2") {
+            // Nexus desplaza un paso de la rejilla los espectros de ¹¹⁹Sn con un número par de
+            // canales (+0.0155 mm/s con 512 en ±4 mm/s; con 513 no): los datos lo llevan y el IS
+            // refinado de Moss lo refleja (Nexus ajusta con el mismo desplazamiento y no lo ve)
+            checkAbs(name + ": IS con el desplazamiento de Nexus", phases[0]["sites"][0]["isomer"]["value"].asNumber(), 0.0155, 0.002);
+        } else {
+            checkAbs(name + ": χ²_ν", r["result"]["chi2_reduced"].asNumber(), py["chi2_reduced"].asNumber(), 0.01);
+            checkAbs(name + ": χ² de las huellas", r["result"]["chi2_fingerprint"].asNumber(), py["chi2_fingerprint"].asNumber(), 0.05);
+        }
+        if (c["name"].asString() == "nexus_alfaFe_hematita") {
+            Json load = req;
+            load["command"] = "session_load";
+            const Json s = engine.handle(load);
+            check(s["ok"].asBool() && s["result"]["spectrum"]["sites"].size() == 2 &&
+                  std::fabs(s["result"]["chi2_reduced"].asNumber() - r["result"]["chi2_reduced"].asNumber()) < 1e-9,
+                  "session_load: abre el editor con el refinamiento");
+        }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -531,6 +680,7 @@ int main() {
     testNexus(engine);
     testFit(engine);
     testEditor(engine);
+    testAnalysis(engine);
     std::printf("\n%d correctas, %d fallidas\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

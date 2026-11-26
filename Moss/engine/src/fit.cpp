@@ -172,6 +172,8 @@ private:
 
 } // namespace
 
+std::vector<std::vector<double>> pseudoInverseSymmetric(const std::vector<std::vector<double>>& a) { return pseudoInverse(a); }
+
 FitResult levenbergMarquardt(const FitModel& model, const Vector& y, const Vector& sigma,
                              const std::vector<FitParameter>& parameters, const FitOptions& options) {
     const size_t n = parameters.size(), N = y.size();
@@ -263,6 +265,7 @@ FitResult levenbergMarquardt(const FitModel& model, const Vector& y, const Vecto
     };
 
     int it = 0;
+    std::vector<double> history = {chi2};
     for (; it < options.maxIterations; ++it) {
         linearize();
         const std::vector<size_t> idx = freeIndices();
@@ -280,16 +283,48 @@ FitResult levenbergMarquardt(const FitModel& model, const Vector& y, const Vecto
         for (size_t r = 0; r < nf; ++r) maxDiag = std::max(maxDiag, A[idx[r]][idx[r]]);
         for (size_t r = 0; r < nf; ++r) D[r] = 1.0 / std::sqrt(std::max(A[idx[r]][idx[r]], 1e-30 * maxDiag + 1e-300));
 
-        bool improved = false;
+        bool improved = false, smallChange = false;
         while (!improved) {
             Matrix S(nf, Vector(nf));
-            Vector b(nf), z;
+            Vector b(nf), z(nf, 0.0);
             for (size_t r = 0; r < nf; ++r) {
                 b[r] = D[r] * g[idx[r]];
                 for (size_t c = 0; c < nf; ++c) S[r][c] = D[r] * A[idx[r]][idx[c]] * D[c];
                 S[r][r] += lambda;
             }
-            if (!choleskySolve(S, b, z)) {
+            // Paso proyectado: un parámetro que el paso saca de sus límites se deja en el límite y
+            // se vuelve a resolver para los demás (si solo se recortara, el paso de los demás
+            // dejaría de ser el óptimo y el ajuste se arrastraría por el borde)
+            std::vector<bool> pinned(nf, false);
+            bool solved = true;
+            for (size_t pass = 0; pass <= nf; ++pass) {
+                std::vector<size_t> R;
+                for (size_t r = 0; r < nf; ++r)
+                    if (!pinned[r]) R.push_back(r);
+                if (R.empty()) break;
+                Matrix Sr(R.size(), Vector(R.size()));
+                Vector br(R.size()), zr;
+                for (size_t a = 0; a < R.size(); ++a) {
+                    br[a] = b[R[a]];
+                    for (size_t c = 0; c < nf; ++c)
+                        if (pinned[c]) br[a] -= S[R[a]][c] * z[c];
+                    for (size_t c = 0; c < R.size(); ++c) Sr[a][c] = S[R[a]][R[c]];
+                }
+                if (!choleskySolve(Sr, br, zr)) { solved = false; break; }
+                bool more = false;
+                for (size_t a = 0; a < R.size(); ++a) {
+                    const size_t r = R[a], j = idx[r];
+                    z[r] = zr[a];
+                    const double target = p[j] + D[r] * z[r];
+                    if (target > hi[j] || target < lo[j]) {
+                        z[r] = ((target > hi[j] ? hi[j] : lo[j]) - p[j]) / D[r];
+                        pinned[r] = true;
+                        more = true;
+                    }
+                }
+                if (!more) break;
+            }
+            if (!solved) {
                 lambda *= 10.0;
             } else {
                 Vector trial = p;
@@ -307,6 +342,22 @@ FitResult levenbergMarquardt(const FitModel& model, const Vector& y, const Vecto
                     // se trata como un paso que empeora
                 }
                 if (std::isfinite(c2) && c2 < chi2) {
+                    double stepNorm = 0.0, pNorm = 0.0;
+                    for (size_t j = 0; j < n; ++j) {
+                        stepNorm += (trial[j] - p[j]) * (trial[j] - p[j]);
+                        pNorm += p[j] * p[j];
+                    }
+                    // Como scipy: ftol solo cuenta si el paso es bueno (reducción real ≥ ¼ de la
+                    // prevista por el modelo lineal, χ²(δ) ≈ χ² − 2δ·g + δᵀAδ)
+                    double predicted = 0.0;
+                    for (size_t a = 0; a < n; ++a) {
+                        const double da = trial[a] - p[a];
+                        predicted += 2.0 * da * g[a];
+                        for (size_t b = 0; b < n; ++b) predicted -= da * A[a][b] * (trial[b] - p[b]);
+                    }
+                    const double ratio = predicted > 0 ? (chi2 - c2) / predicted : 0.0;
+                    if (options.ftol > 0 && chi2 - c2 < options.ftol * chi2 && ratio > 0.25) smallChange = true;
+                    if (options.xtol > 0 && std::sqrt(stepNorm) < options.xtol * (options.xtol + std::sqrt(pNorm))) smallChange = true;
                     p = trial;
                     m = std::move(mt);
                     chi2 = c2;
@@ -317,6 +368,30 @@ FitResult levenbergMarquardt(const FitModel& model, const Vector& y, const Vecto
                 }
             }
             if (lambda > 1e12) break;
+        }
+        // Estancado: en un valle curvo y casi degenerado (p. ej. espesor y fondo) Gauss–Newton avanza
+        // a pasos minúsculos; si diez pasos seguidos bajan χ² menos de stallTolerance en total, lo
+        // que queda no cambia nada estadísticamente (los parámetros del valle tienen errores enormes)
+        if (improved) history.push_back(chi2);
+        if (improved && options.stallTolerance > 0 && history.size() > 10 &&
+            history[history.size() - 11] - chi2 < options.stallTolerance) {
+            ++it;
+            linearize();
+            const std::vector<size_t> idx2 = freeIndices();
+            res.edm = idx2.empty() ? 0.0 : estimatedDistance(idx2);
+            res.converged = true;
+            res.reason = "χ² estancado (valle casi degenerado)";
+            break;
+        }
+        if (improved && smallChange) {
+            // Como least_squares: el último paso apenas cambia χ² o los parámetros
+            ++it;
+            linearize();
+            const std::vector<size_t> idx2 = freeIndices();
+            res.edm = idx2.empty() ? 0.0 : estimatedDistance(idx2);
+            res.converged = true;
+            res.reason = "χ² o los parámetros ya no cambian (ftol/xtol)";
+            break;
         }
         if (!improved) {
             // No hay paso que baje χ²: el mínimo está más cerca de lo que distingue el cálculo

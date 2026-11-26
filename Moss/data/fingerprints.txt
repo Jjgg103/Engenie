@@ -1,0 +1,70 @@
+# Huellas de los materiales para la verificación de espectros experimentales (botón «Verificar»).
+# Archivo escrito a mano (no lo genera "moss_engine listar"); se puede ampliar o corregir.
+# Las huellas que añade el usuario desde la interfaz van a HuellasUsuario.txt, en la carpeta de trabajo.
+#
+# Formato:  nombre = material_nexus ; isótopo ; sitio | sitio | ... ; fórmula ; opciones
+#   material_nexus   nombre en nx.lib.material para simularlo ("-" si no hay)
+#   isótopo          Fe57, Sn119... (solo se comparan las huellas del isótopo del espectro)
+#   sitio            singlete IS
+#                    doblete  IS QS
+#                    sextete  IS 2ε B
+#                    IS (mm/s, respecto al patrón del isótopo: α-Fe para ⁵⁷Fe, CaSnO3 para ¹¹⁹Sn),
+#                    QS y 2ε (mm/s), B (T). Cada valor puede llevar
+#                    su incertidumbre entre paréntesis: 0.37(2) = 0.37 ± 0.02 (sin ella se usa
+#                    una por defecto). @peso al final del sitio: razón de áreas entre los sitios.
+#   fórmula          elementos del material (opcional): si se da la fórmula de la muestra, se
+#                    descartan los materiales con elementos que la muestra no tiene
+#   opciones         T=295 (temperatura de los valores, K; por defecto 295)
+#                    validez=a-b (temperaturas en que vale la huella, K)
+#                    debye=θ, spin=S, orden=T_orden (si no, los de DebyeMateriales.txt y
+#                    MagnetismoMateriales.txt del material de Nexus)
+# A otra temperatura, el IS se corrige con el Doppler de segundo orden (Debye) y el campo con
+# la imanación de campo medio (Brillouin) o, con kuzmin=s,p, con la fórmula de Kuz'min.
+#
+# Valores comprobados con el Mössbauer Mineral Handbook (Stevens et al., MEDC, 2005), Data
+# Index de ⁵⁷Fe y ¹¹⁹Sn: mediana de los datos a temperatura ambiente (R), 77 K (N) o 4.2 K (H)
+# con el IS respecto al α-Fe (los de acero inoxidable, SS, pasados con -0.09 mm/s y los de
+# nitroprusiato con -0.257, tabla 5.1 de Greenwood). La incertidumbre refleja la dispersión
+# entre muestras (rango intercuartílico / 1.35), no solo el error de cada medida. Las
+# referencias de las fuentes (Pd +0.185, Cu +0.226, SS -0.09) coinciden con esa tabla 5.1.
+#
+# Otras referencias: Greenwood y Gibb, "Mössbauer Spectroscopy" (1971), tabla 10.1; Gütlich,
+# Bill y Trautwein (2011); Jumas (¹¹⁹Sn); Kuz'min, Phys. Rev. Lett. 94, 107204 (2005).
+
+# α-Fe: manual 33.1 T a R (33.9 T y IS +0.11 a 4.2 K). 33.0 T es el de la calibración. La
+# bajada del campo con la temperatura sigue a Kuz'min (s = 0.35, p = 4), no al campo medio
+alfa-Fe          = Fe          ; Fe57 ; sextete 0.00(1) 0.00(2) 33.0(2) ; Fe ; kuzmin=0.35,4
+# Hematita: por encima de la transición de Morin (~260 K) 2ε < 0; por debajo, 2ε > 0 (el doble
+# y de signo contrario, como en Greenwood: -0.12 → +0.22 en su convención) y B mayor.
+# Manual, R (n = 109): IS 0.380, B mediana 51.1 T (muestras naturales; la sintética, 51.5-51.7)
+hematita         = Fe2O3       ; Fe57 ; sextete 0.38(2) -0.21(3) 51.4(6) ; Fe2O3 ; validez=260-956
+# Manual, H (4.2 K, α-Fe): B 52.9-53.8 T (mediana 53.3); Greenwood: 54.4 T extrapolado a 0 K
+hematita (bajo Morin) = Fe2O3  ; Fe57 ; sextete 0.48(3) 0.40(5) 53.8(6) ; Fe2O3 ; T=4.2 validez=4-260
+# Magnetita por encima de la transición de Verwey (~120 K): sitio A (Fe3+ tetraédrico) y sitio B
+# (Fe2.5+ octaédrico), con el doble de hierro en B. La razón de áreas varía entre muestras reales.
+# Manual, R: A IS 0.275 / B 49.09 T (n = 88), B IS 0.671 / B 46.00 T (n = 80); Greenwood 49.1 / 45.3
+magnetita        = Fe3O4       ; Fe57 ; sextete 0.28(4) 0.00(4) 49.1(5) @1 | sextete 0.67(5) 0.00(5) 46.0(5) @2 ; Fe3O4 ; validez=125-858
+# Maghemita (γ-Fe2O3), ferrimagnética. No está en Nexus: se refina con su fórmula y densidad.
+# Manual, R (n = 19): IS 0.32 (promedio de los sitios A y B ajustados juntos), B 49.7 T
+maghemita        = -           ; Fe57 ; sextete 0.32(4) 0.00(4) 49.7(8) ; Fe2O3 ; densidad=4.87 spin=5/2 orden=950
+# Goethita (α-FeOOH), antiferromagnética con T_Néel ≈ 400 K: a temperatura ambiente su campo
+# varía mucho entre muestras (manual: mediana 36 T, rango intercuartílico 5.5 T, por tamaño de
+# partícula y sustitución por Al), así que la huella es la de 4.2 K (manual, H: B 49.9 T,
+# IS 0.48) y se pasa a la temperatura de la medida con el campo medio
+goethita         = -           ; Fe57 ; sextete 0.48(4) -0.25(10) 49.9(7) ; FeOOH ; T=4.2 validez=4-390 densidad=4.27 spin=5/2 orden=400
+# Permalloy (Ni80Fe20): por analogía con la awaruita (Ni3Fe), su mineral más parecido. Manual,
+# awaruita R: sitios magnéticos con IS 0.01-0.04 y B 27.7-31.7 T según los vecinos de Ni
+permalloy        = Py          ; Fe57 ; sextete 0.02(3) 0.00(5) 29.2(16) ; Ni80Fe20
+# Acero inoxidable austenítico (304/316): paramagnético. Greenwood, tabla 5.1: -0.09 (de -0.077
+# a -0.096 según el acero)
+acero inoxidable = SS_enriched ; Fe57 ; singlete -0.09(3) ; FeCrNi
+
+# ---- ¹¹⁹Sn: IS respecto a CaSnO3 / BaSnO3 (el patrón y las fuentes habituales)
+# SnO2 (casiterita). Manual, R: IS -0.02 a 0.04; QS 0.40-0.81 (mediana 0.64): las sintéticas,
+# 0.50-0.56, y las naturales, mayores
+SnO2             = SnO2        ; Sn119 ; doblete 0.00(3) 0.55(10) ; SnO2
+# SnO (romarquita, Sn(II) con coordinación SnO4 muy anisótropa): no está en el manual; Jumas
+SnO              = SnO         ; Sn119 ; doblete 2.70(5) 1.40(8) ; SnO
+# Estaño metálico (β-Sn). Manual, R: IS 2.48 ± 0.03 (respecto a CaSnO3). Por debajo de
+# ~286 K puede pasar lentamente a α-Sn (IS ≈ 2.0)
+beta-Sn          = Sn          ; Sn119 ; singlete 2.48(5) ; Sn

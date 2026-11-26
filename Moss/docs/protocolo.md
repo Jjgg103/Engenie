@@ -144,14 +144,16 @@ ella.
     {"path": "/layers/0/sites/0/broadening", "value": 1.2},
     {"path": "/layers/0/thickness"}
   ],
-  "baseline": {"fit": true, "slope": 0, "fit_slope": false, "curvature": 0, "fit_curvature": false},
+  "baseline": {"fit": true, "slope": 0, "fit_slope": false, "curvature": 0, "fit_curvature": false,
+               "background": 0, "fit_background": false},
   "options": {"max_iterations": 200, "tolerance": 1e-4, "errors": "scaled", "threads": 0}
 }
 ```
 
-**Modelo de las cuentas**: N(v) = B·(1 + s·v + c·v²)·I(v)/e^(−μd), donde I es la intensidad de
-`spectrum` y e^(−μd) su valor fuera de resonancia. Así B son las cuentas fuera de resonancia aunque
-se ajuste el espesor. B se ajusta siempre, salvo con `baseline.fit: false`. Si falta
+**Modelo de las cuentas**: N(v) = B·(1 + s·v + c·v²)·[(1 − β)·I(v)/e^(−μd) + β], donde I es la
+intensidad de `spectrum` y e^(−μd) su valor fuera de resonancia. Así B son las cuentas fuera de
+resonancia aunque se ajuste el espesor. β (`background`, entre 0 y 0,99) es la fracción de cuentas
+no resonantes, el `background` de Nexus. B se ajusta siempre, salvo con `baseline.fit: false`. Si falta
 `baseline.counts`, su valor inicial se estima por mínimos cuadrados con el modelo de partida.
 
 | Campo | Significado |
@@ -166,6 +168,8 @@ se ajuste el espesor. B se ajusta siempre, salvo con `baseline.fit: false`. Si f
 | `options.tolerance` | Se para cuando la distancia estimada al mínimo EDM = ½ gᵀA⁻¹g baja de este valor, en unidades de χ² (10⁻⁴: los parámetros quedan a ~0,01σ del óptimo). |
 | `options.errors` | `scaled` (por defecto): errores multiplicados por √χ²_ν. `absolute`: los de las σ de los datos. |
 | `options.threads` | Hilos para el jacobiano (0 = todos los núcleos). |
+| `options.ftol`, `xtol` | Criterios de `scipy.optimize.least_squares` (0 por defecto: sin ellos). Paran cuando un paso bueno baja χ² menos de `ftol`·χ² o mueve los parámetros menos de `xtol`·(\|p\| + `xtol`). |
+| `options.stall` | Para si diez pasos seguidos bajan χ² menos que esto en total (0,01 por defecto). Evita que el ajuste se arrastre por un valle curvo y casi degenerado, como el de espesor y fondo, donde ya no cambia nada estadísticamente. |
 
 **Respuesta**:
 
@@ -189,6 +193,98 @@ Si el modelo tiene `constraints`, la respuesta trae también `"constrained": [{"
 Un parámetro que queda en un límite hacia el que empuja el gradiente se congela y sale con
 `"error": null` y `"at_limit": true`. Si unos parámetros son redundantes (por ejemplo, el peso del
 único sitio de una capa), se avisa en `warnings` y su error no es fiable.
+
+### Análisis de espectros experimentales
+
+Es el port de `analisis.py` y `refinar.py` de Interactive_Moss (el botón «Verificar»). Funciona con
+isótopos de transición 1/2 → 3/2 (⁵⁷Fe, ¹¹⁹Sn…). El refinamiento usa el motor propio en lugar de
+Nexus.
+
+**Espectro y calibración** (comunes a las cuatro órdenes):
+
+| Campo | Significado |
+|-------|-------------|
+| `spectrum` | `{"file": ruta}`: una columna son cuentas por canal; dos, velocidad y cuentas. También `{"counts": […]}` por canal, o `{"velocity": […], "counts": […]}`. |
+| `calibration` | Solo para espectros por canal. `{"type": "alpha_fe", "file"\|"counts"}`: espectro de α-Fe por canal del mismo transductor, que fija la escala y, con ⁵⁷Fe, la referencia del IS. `{"type": "recoil", "file"\|"lines": [[a, b], [a, b]]}`: archivo `.cal` de Recoil (sin su spline). `{"type": "vmax", "vmax": 10, "peak": null}`: velocidad máxima; sin `peak` se busca el punto de plegado por simetría. |
+| `isotope` | `Fe57` por defecto. |
+| `options` | Datos experimentales; `null` = libre (se ajusta con la biblioteca): `width_min` (mm/s), `slope` (pendiente fija de la línea base), `is_reference` (0 por defecto; `null` = libre), `scale` (`[k_min, k_max]`, velocidad real = k·medida), `formula` (elementos de la muestra: descarta materiales con otros), `temperature` (295 K por defecto; `null` = libre). |
+| `fingerprints` | `{"library": true, "files": [rutas], "text": "…"}`: la biblioteca `data/fingerprints.txt` (el `HuellasMateriales.txt` del original) y las huellas del usuario, en el mismo formato. |
+
+#### `prepare`
+
+Lee, calibra y pliega. Devuelve `{"velocity", "counts", "sigma", "calibration"}`. Las σ son de
+Poisson si los datos son cuentas, o el ruido de las diferencias entre puntos vecinos si es
+transmisión normalizada.
+
+#### `analyze`
+
+Descompone el espectro en singletes, dobletes y sextetes, con o sin distribución gaussiana del QS o
+del campo. Usa una búsqueda en haz con BIC y lorentzianas de absorbente delgado. Después compara
+los componentes con las huellas (prueba χ², con k, δ y T libres si no se conocen).
+
+```json
+{"verdict": "si", "confidence": "alta", "isotope": "Fe57", "points": 512, "materials": 8,
+ "discarded_formula": 0, "outer_line": 0.161, "calibration": {"method": "velocity"},
+ "options": {...}, "slope": 0.0, "warnings": [],
+ "prepared": {"velocity": [...], "counts": [...], "sigma": [...]},
+ "models": [{"index": 1, "bic_delta": 0, "chi2_reduced": 0.99, "verdict": "si", "confidence": "alta",
+             "baseline": {"value", "error"}, "slope": {...},
+             "components": [{"type": "sextet", "isomer": {"value": 0.37, "error": 0.001},
+                             "quadrupole": {...}, "magnetic_field": {...}, "width": {...},
+                             "depth": {...}, "ratio23": {...}, "fraction": {...}}],
+             "hypotheses": [{"verdict", "confidence", "probability", "dof", "chi2",
+                             "scale": {"value", "error"}, "reference": {...}, "temperature",
+                             "materials": ["hematita"], "explained": 1,
+                             "assignment": [{"component": 0, "material": "hematita", "site": 1,
+                                             "moss_material": "Fe2O3", "probability": 0.8}]}],
+             "curves": {"data": [...], "fit": [...], "components": [[...]]},
+             "types": [...], "x": [...], "sigma": [...], "fractions": [...], ...}]}
+```
+
+`models[0]` es la mejor descomposición. Las siguientes (como mucho dos) son alternativas con un BIC
+a menos de 10, entre las que los datos no permiten decidir. Los veredictos son:
+- `si`: explica todos los componentes con más del 3 % del área;
+- `parcial`: explica algunos;
+- `indeterminado`: es compatible, pero no hay grados de libertad para confirmarlo;
+- `no`: nada encaja.
+
+En un doblete, QS siempre es ≥ 0 y `ratio` es la profundidad de la línea derecha respecto a la
+izquierda. Las curvas están normalizadas por la línea base.
+
+#### `refine`
+
+Ajusta un candidato (`model`, desde 1, y `hypothesis`, desde 1; 0 = ninguno) con el modelo completo:
+una capa por material y otra por cada componente sin identificar. Tiene en cuenta la saturación y
+el factor de Lamb-Mössbauer, la textura como orientación fija, y deja libres la escala y el fondo.
+Para no repetir el análisis, `"analysis"` puede llevar la respuesta de `analyze`.
+
+```json
+{"materials": ["alfa-Fe", "hematita"], "scale": 1, "reference": 0, "temperature": 295,
+ "chi2": 453.2, "chi2_reduced": 0.889, "chi2_fingerprint": 0.69, "parameters_count": 12,
+ "bic": 528.8, "converged": true,
+ "phases": [{"name": "alfa-Fe", "moss_material": "Fe", "fraction": {"value": 0.516, "error": 0.0025},
+             "thickness": {...}, "reliable": true, "lamb_moessbauer": 0.80,
+             "sites": [{"component": 1, "type": "sextet", "isomer": {...}, "quadrupole": {...},
+                        "magnetic_field": {...}, "broadening": {...}, "weight": 1,
+                        "path": "/layers/0/sites/0"}],
+             "curve": [...]}],
+ "model": {...}, "data": {"counts", "sigma"}, "baseline": {...}, "fit": {...}, "fit_details": {...}}
+```
+
+`fraction` es la parte del elemento resonante (Fe, Sn…) que hay en cada fase. Es fiable
+(`reliable`) cuando la composición del material es la real. `chi2_fingerprint` es el χ² entre los
+parámetros refinados y las huellas, y entra en el BIC para comparar candidatos.
+
+#### `compare`
+
+Refina los `candidates` (3 por defecto) más probables de `model`. Los ordena primero por cuántos
+componentes explican y después por BIC, y añade a cada uno `probability`, que es exp(−ΔBIC/2)
+normalizada, y `bic_delta`.
+
+#### `session_load`
+
+Lleva los mismos campos que `refine`. Refina el candidato y abre con él una sesión del editor
+(el «cargar» del original). Devuelve el estado de la sesión y `refinement`.
 
 ### Sesión del editor de componentes (`session_*`)
 

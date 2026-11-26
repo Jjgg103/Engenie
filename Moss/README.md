@@ -10,8 +10,8 @@ validarlo.
 | Carpeta | Contenido |
 |---------|-----------|
 | `engine/` | Motor C++ → `moss_cli` (JSON), `libmossengine.so` (API C, en preparación) y pruebas. Abrir en CLion. |
-| `data/` | Isótopos, materiales y secciones eficaces electrónicas (JSON). |
-| `reference/` | Scripts con Nexus: exportar los datos y generar los espectros de referencia. |
+| `data/` | Isótopos, materiales y secciones eficaces electrónicas (JSON); huellas de los materiales (`fingerprints.txt`) y temperaturas de Debye y orden magnético (`material_physics.json`) para el análisis. |
+| `reference/` | Scripts con Nexus: exportar los datos y generar los espectros de referencia; `make_analysis_references.py` resuelve con el Interactive_Moss original los casos del análisis. |
 | `docs/` | `protocolo.md` (protocolo JSON de `moss_cli`) e `informe_tecnico.pdf` (decisiones, física, proceso y validación). |
 
 ## Compilar y probar
@@ -19,7 +19,7 @@ validarlo.
 ```bash
 cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Moss/engine/build -j
-./Moss/engine/build/moss_validation      # 85 comprobaciones, ~3 s
+./Moss/engine/build/moss_validation      # 136 comprobaciones, 10-25 s (139 con MOSS_SPECTRA)
 echo '{"command":"spectrum","velocity":{"min":-10,"max":10,"channels":512},
        "layers":[{"material":"Fe","thickness":3000,"sites":[{"magnetic_field":33,"isotropic":true}]}]}' \
   | ./Moss/engine/build/moss_cli
@@ -84,6 +84,50 @@ La validación comprueba:
 - que δ₁ se ajusta partiendo de 0;
 - el recorrido completo de una sesión.
 
+## Análisis de espectros experimentales
+
+Es el port de `analisis.py`, `fisica.py` y `refinar.py` de Interactive_Moss. Funciona sin Python,
+sin scipy y sin Nexus. Hace lo siguiente:
+1. **Prepara**: lee el espectro, lo calibra con α-Fe (con no linealidad cuadrática si el BIC la
+   pide), con un `.cal` de Recoil o con la velocidad máxima, y lo pliega por simetría.
+2. **Descompone** con una búsqueda en haz y BIC, usando singletes, dobletes y sextetes, con o sin
+   distribución (perfil de Voigt).
+3. **Verifica** con las huellas de `data/fingerprints.txt`. Usa una prueba χ², con la escala, la
+   referencia y la temperatura libres si no se conocen. A otra temperatura aplica el Doppler de
+   segundo orden de Debye y la imanación de Brillouin o de Kuz'min.
+4. **Refina** el candidato con el modelo completo de Moss y **compara** candidatos por BIC.
+
+Lo que scipy hacía en el original está en `src/analysis_math.cpp`, y coincide con scipy hasta
+10⁻⁹ o mejor:
+- el perfil de Voigt (función de Faddeeva de Weideman);
+- `find_peaks` con prominencia;
+- la χ² de supervivencia;
+- Brent acotado;
+- las integrales de Debye.
+
+`least_squares` se sustituye por el Levenberg–Marquardt del motor, con:
+- paso proyectado en los límites;
+- los criterios `ftol` y `xtol` de scipy;
+- un criterio de estancamiento para los valles casi degenerados.
+
+Validación (`reference/analysis_cases.json`, generado con `make_analysis_references.py` a partir de
+los escenarios de `tests/test_analisis.py`):
+- **Análisis**: 22 espectros (sintéticos con ruido de Poisson, calibrados con α-Fe, plegados por
+  simetría y muestras gruesas simuladas con Nexus, de ⁵⁷Fe y ¹¹⁹Sn) y los 3 espectros reales de las
+  pruebas del original. En todos, Moss da los mismos componentes, alternativas, veredicto y
+  materiales, y los parámetros quedan a menos de 0,007σ de los del original.
+- **Refinamiento** frente a `refinar.py` con Nexus: las fracciones de cada fase coinciden en 0,001,
+  y χ²_ν y el χ² con las huellas, en 0,004.
+
+Tres diferencias con el original:
+- **Dobletes en forma canónica (QS ≥ 0).** En el original, un doblete con QS < 0 pasaba al
+  refinamiento con la textura al revés.
+- **Desplazamiento de Nexus en ¹¹⁹Sn.** Con un número par de canales, Nexus desplaza los espectros
+  de ¹¹⁹Sn un paso de la rejilla (+0,0155 mm/s con 512 canales en ±4 mm/s); con un número impar, o
+  con ⁵⁷Fe, no. Moss da el IS correcto de esos datos, y la validación lo comprueba.
+- **χ²_ν ligeramente distinto en el refinamiento** (hasta 0,004). Moss usa la fuente completa y su
+  rejilla fina.
+
 ## Validación contra Nexus 2.0
 
 `reference/cases.json` tiene 29 espectros de Nexus:
@@ -118,8 +162,12 @@ Hecho:
 - el ajuste Levenberg–Marquardt con errores;
 - el editor de componentes: acoplamientos δ₁ y ε₁ en las distribuciones, restricciones entre
   parámetros y sesión con estado;
-- `moss_cli` con `version`, `list`, `spectrum`, `fit` y `session_*`.
+- el análisis de espectros experimentales: calibración, plegado, descomposición, verificación con
+  las huellas, refinamiento y comparación de candidatos;
+- `moss_cli` con `version`, `list`, `spectrum`, `fit`, `prepare`, `analyze`, `refine`, `compare` y
+  `session_*` (incluida `session_load`).
 
 Siguiente:
-1. Verificación de espectros experimentales (calibración, descomposición, huellas).
-2. La biblioteca compartida con API C.
+1. La biblioteca compartida con API C.
+2. Lo que Interactive_Moss no usa de Nexus: ensanchamiento gaussiano, textura, factor de la fuente
+   distinto de 1 y filtrado temporal.

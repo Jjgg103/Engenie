@@ -29,6 +29,11 @@ struct FitParameter {
 struct FitOptions {
     int maxIterations = 200;
     double edmTolerance = 1e-4;
+    /// Criterios de scipy.optimize.least_squares (0 = sin ellos): parar cuando un paso aceptado
+    /// baja χ² menos de ftol·χ² o mueve los parámetros menos de xtol·(|p| + xtol).
+    double ftol = 0.0, xtol = 0.0;
+    /// Parar si diez pasos aceptados seguidos bajan χ² menos que esto en total (0 = nunca).
+    double stallTolerance = 0.01;
     int threads = 0;     // 0 = los núcleos de la máquina
 };
 
@@ -49,6 +54,9 @@ struct FitResult {
 /// El modelo: valores en los puntos de los datos para unos parámetros. Debe poder llamarse desde
 /// varios hilos a la vez. Si lanza, el ajuste se detiene con ese error.
 using FitModel = std::function<std::vector<double>(const std::vector<double>&)>;
+
+/// Pseudoinversa de una matriz simétrica semidefinida (en la base de correlaciones, umbral 10⁻¹⁰).
+std::vector<std::vector<double>> pseudoInverseSymmetric(const std::vector<std::vector<double>>& a);
 
 FitResult levenbergMarquardt(const FitModel& model, const std::vector<double>& y, const std::vector<double>& sigma,
                              const std::vector<FitParameter>& parameters, const FitOptions& options = {});
