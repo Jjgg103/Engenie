@@ -30,6 +30,8 @@ Json Engine::handle(const Json& request) const {
             result = commandList();
         } else if (cmd == "spectrum") {
             result = commandSpectrum(request);
+        } else if (cmd == "fit") {
+            result = commandFit(request);
         } else {
             throw std::runtime_error("orden desconocida: " + cmd);
         }

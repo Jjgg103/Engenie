@@ -2,9 +2,12 @@
 //  1. Piezas numéricas (Clebsch–Gordan, diagonalización, exponencial 2×2, JSON).
 //  2. Propiedades físicas (área de un absorbente fino, normalización de las líneas, plegado).
 //  3. Espectros de referencia de Nexus (reference/cases.json, generados con make_references.py).
+//  4. Ajuste (Levenberg–Marquardt): problemas con solución exacta, espectros sintéticos y la
+//     estadística de los errores (pulls) con ruido de Poisson.
 #include "moss/angular_momentum.hpp"
 #include "moss/complex_matrix.hpp"
 #include "moss/engine.hpp"
+#include "moss/fit.hpp"
 #include "moss/hyperfine.hpp"
 #include "moss/json.hpp"
 #include "moss/moss_api.h"
@@ -179,6 +182,169 @@ void testNexus(const Engine& engine) {
     }
 }
 
+// Cuentas de un espectro: B · I / e^(−μd), con o sin ruido de Poisson
+std::vector<double> syntheticCounts(const Engine& engine, Json request, double counts, std::mt19937* rng,
+                                    bool channels = false) {
+    request["command"] = "spectrum";
+    const Json r = engine.handle(request)["result"];
+    const double base = std::exp(-r["layer_info"][0]["electronic_thickness"].asNumber());
+    std::vector<double> y = (channels ? r["channels"]["intensity"] : r["intensity"]).asNumbers();
+    for (double& v : y) {
+        v *= counts / base;
+        if (rng) v = double(std::poisson_distribution<long>(v)(*rng));
+    }
+    return y;
+}
+
+Json fitRequest(const Json& model, const std::vector<double>& counts, const char* parameters) {
+    Json req = Json::object();
+    req["command"] = "fit";
+    req["model"] = model;
+    Json data = Json::object();
+    data["counts"] = Json(counts);
+    req["data"] = data;
+    req["parameters"] = Json::parse(parameters);
+    return req;
+}
+
+void testFit(const Engine& engine) {
+    std::puts("-- Ajuste (Levenberg–Marquardt)");
+
+    // Recta: la covarianza de un modelo lineal es exactamente (XᵀWX)⁻¹
+    {
+        std::vector<double> x, y, s;
+        for (int i = 0; i < 20; ++i) { x.push_back(i); y.push_back(2.0 + 0.5 * i + (i % 3 - 1) * 0.1); s.push_back(0.1 + 0.01 * i); }
+        const FitModel line = [&](const std::vector<double>& p) {
+            std::vector<double> m;
+            for (double xi : x) m.push_back(p[0] + p[1] * xi);
+            return m;
+        };
+        const FitResult r = levenbergMarquardt(line, y, s, {{"a", 0, -1e9, 1e9, 1e-3}, {"b", 0, -1e9, 1e9, 1e-3}});
+        double S = 0, Sx = 0, Sxx = 0;
+        for (size_t i = 0; i < x.size(); ++i) { const double w = 1 / (s[i] * s[i]); S += w; Sx += w * x[i]; Sxx += w * x[i] * x[i]; }
+        const double det = S * Sxx - Sx * Sx;
+        checkAbs("Recta: var(a) = Σx²/Δ", r.covariance[0][0] / (Sxx / det), 1.0, 1e-8);
+        checkAbs("Recta: cov(a, b) = −Σx/Δ", r.covariance[0][1] / (-Sx / det), 1.0, 1e-8);
+    }
+
+    // Exponencial sin ruido desde lejos: recupera los parámetros
+    {
+        std::vector<double> x, y, s;
+        for (int i = 0; i < 40; ++i) { x.push_back(0.1 * i); y.push_back(5.0 * std::exp(-1.7 * 0.1 * i) + 0.3); s.push_back(0.01); }
+        const FitModel f = [&](const std::vector<double>& p) {
+            std::vector<double> m;
+            for (double xi : x) m.push_back(p[0] * std::exp(-p[1] * xi) + p[2]);
+            return m;
+        };
+        const FitResult r = levenbergMarquardt(f, y, s, {{"A", 1, 0, 100, 1e-4}, {"k", 0.2, 0, 100, 1e-4}, {"c", 0, -10, 10, 1e-4}});
+        check(r.converged, "Exponencial: converge (" + std::to_string(r.iterations) + " iteraciones)");
+        checkAbs("Exponencial: k", r.value[1], 1.7, 1e-6);
+    }
+
+    // Espectro sin ruido (sextete + doblete) desde un punto de partida alejado
+    const Json two = Json::parse(R"({"isotope":"Fe57","velocity":{"min":-10,"max":10,"channels":512},
+        "layers":[{"material":"Fe","thickness":1500,"sites":[
+          {"magnetic_field":33,"isomer":0.0,"broadening":1.2,"isotropic":true},
+          {"weight":0.4,"quadrupole":0.8,"isomer":0.35,"isotropic":true}]}]})");
+    {
+        Json start = two;
+        Json& sites = start["layers"].at(0)["sites"];
+        sites.at(0)["magnetic_field"] = 31.5;
+        sites.at(0)["broadening"] = 1.0;
+        sites.at(1)["weight"] = 0.2;
+        sites.at(1)["quadrupole"] = 0.6;
+        sites.at(1)["isomer"] = 0.2;
+        const Json r = engine.handle(fitRequest(start, syntheticCounts(engine, two, 1e6, nullptr), R"([
+            {"path":"/layers/0/sites/0/magnetic_field"}, {"path":"/layers/0/sites/0/isomer"},
+            {"path":"/layers/0/sites/0/broadening"}, {"path":"/layers/0/sites/1/weight"},
+            {"path":"/layers/0/sites/1/quadrupole"}, {"path":"/layers/0/sites/1/isomer"}])"));
+        if (!r["ok"].asBool()) { check(false, "Sin ruido: " + r["error"].asString()); }
+        else {
+            const Json& p = r["result"]["parameters"];
+            const double truth[] = {33, 0.0, 1.2, 0.4, 0.8, 0.35, 1e6};
+            double worst = 0;
+            for (size_t k = 0; k < 7; ++k)
+                worst = std::max(worst, std::fabs(p[k]["value"].asNumber() - truth[k]) / std::max(1.0, std::fabs(truth[k])));
+            check(r["result"]["converged"].asBool(), "Sin ruido: converge (" +
+                  std::to_string(r["result"]["iterations"].asInt()) + " iteraciones)");
+            checkAbs("Sin ruido: 7 parámetros recuperados (error relativo)", worst, 0, 1e-6);
+        }
+    }
+
+    // Onda triangular: los 512 canales sin plegar también se ajustan
+    {
+        Json tri = Json::parse(R"({"isotope":"Fe57","velocity":{"min":-6,"max":6,"channels":512,"waveform":"triangular"},
+            "layers":[{"material":"Fe2O3","thickness":3000,"sites":[{"quadrupole":0.7,"isomer":0.37,"isotropic":true}]}]})");
+        Json req = fitRequest(tri, syntheticCounts(engine, tri, 2e5, nullptr, true),
+                              R"([{"path":"/layers/0/sites/0/quadrupole","value":0.5}, {"path":"/layers/0/thickness","value":2000}])");
+        req["options"] = Json::parse(R"({"errors":"absolute"})");
+        const Json r = engine.handle(req);
+        // Sin ruido el ajuste para a EDM < 10⁻⁴: a menos de ~0,01σ (σ: error con las cuentas de Poisson)
+        double worst = 1e9;
+        if (r["ok"].asBool()) {
+            const Json& p = r["result"]["parameters"];
+            worst = std::max(std::fabs(p[0]["value"].asNumber() - 0.7) / p[0]["error"].asNumber(),
+                             std::fabs(p[1]["value"].asNumber() - 3000) / p[1]["error"].asNumber());
+        }
+        check(r["ok"].asBool() && r["result"]["spectrum"]["unfolded"].asBool(), "Triangular: ajuste de los canales sin plegar");
+        checkAbs("Triangular: |ajustado − verdadero| / σ", worst, 0, 0.05);
+    }
+
+    // Pulls con ruido de Poisson: (ajustado − verdadero)/error debe tener media 0 y desviación 1,
+    // y χ²_ν ≈ 1
+    {
+        const Json doublet = Json::parse(R"({"isotope":"Fe57","velocity":{"min":-4,"max":4,"channels":256},
+            "layers":[{"material":"Fe2O3","thickness":2000,"sites":[{"quadrupole":0.8,"isomer":0.3,"broadening":1.2,"isotropic":true}]}]})");
+        const double truth[] = {0.8, 0.3, 1.2, 1e5};
+        std::mt19937 rng(2024);
+        std::vector<double> pulls;
+        double chi = 0;
+        const int runs = 24;
+        int failed = 0;
+        for (int k = 0; k < runs; ++k) {
+            Json req = fitRequest(doublet, syntheticCounts(engine, doublet, 1e5, &rng), R"([
+                {"path":"/layers/0/sites/0/quadrupole","value":0.7}, {"path":"/layers/0/sites/0/isomer","value":0.25},
+                {"path":"/layers/0/sites/0/broadening","value":1.0}])");
+            req["options"] = Json::parse(R"({"errors":"absolute"})");
+            const Json r = engine.handle(req);
+            if (!r["ok"].asBool() || !r["result"]["converged"].asBool()) { ++failed; continue; }
+            chi += r["result"]["chi2_reduced"].asNumber();
+            for (size_t j = 0; j < 4; ++j) {
+                const Json& p = r["result"]["parameters"][j];
+                pulls.push_back((p["value"].asNumber() - truth[j]) / p["error"].asNumber());
+            }
+        }
+        double mean = 0, var = 0;
+        for (double x : pulls) mean += x;
+        mean /= double(pulls.size());
+        for (double x : pulls) var += (x - mean) * (x - mean);
+        const double sd = std::sqrt(var / double(pulls.size() - 1));
+        check(failed == 0, "Pulls: " + std::to_string(runs) + " ajustes convergen");
+        // Con 96 pulls: la media fluctúa ±0,1 y la desviación ±0,07 (1σ)
+        checkAbs("Pulls: media", mean, 0.0, 0.35);
+        checkAbs("Pulls: desviación típica", sd, 1.0, 0.25);
+        checkAbs("Pulls: ⟨χ²_ν⟩", chi / runs, 1.0, 0.06);
+    }
+
+    // Límites: un espesor por debajo del verdadero se queda en el máximo y sin error
+    {
+        const Json r = engine.handle(fitRequest(two, syntheticCounts(engine, two, 1e6, nullptr),
+                                                R"([{"path":"/layers/0/thickness","value":1000,"max":1200}])"));
+        const Json& p = r["result"]["parameters"][0];
+        check(r["ok"].asBool() && p["at_limit"].asBool() && p["value"].asNumber() == 1200 && p["error"].isNull(),
+              "Límite: el parámetro queda en max y sin error");
+    }
+
+    // Errores claros
+    const Json badPath = engine.handle(fitRequest(two, syntheticCounts(engine, two, 1e6, nullptr),
+                                                  R"([{"path":"/layers/0/sites/7/isomer"}])"));
+    check(!badPath["ok"].asBool() && badPath["error"].asString().find("/layers/0/sites/7/isomer") != std::string::npos,
+          "Error claro con una ruta inexistente");
+    const Json badLen = engine.handle(fitRequest(two, std::vector<double>(100, 1.0), R"([{"path":"/layers/0/thickness"}])"));
+    check(!badLen["ok"].asBool() && badLen["error"].asString().find("100 datos") != std::string::npos,
+          "Error claro si los datos no tienen la longitud del modelo");
+}
+
 } // namespace
 
 int main() {
@@ -187,6 +353,7 @@ int main() {
     const Engine engine(kRoot + "/data");
     testPhysics(engine);
     testNexus(engine);
+    testFit(engine);
     std::printf("\n%d correctas, %d fallidas\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

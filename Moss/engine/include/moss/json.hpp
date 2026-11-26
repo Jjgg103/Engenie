@@ -67,6 +67,7 @@ public:
     // Lista
     size_t size() const;
     const Json& operator[](size_t i) const;
+    Json& at(size_t i);                                    // modificable (copia al escribir)
     void push_back(Json v);
 
     static Json parse(const std::string& text);

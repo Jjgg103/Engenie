@@ -4,7 +4,7 @@
 // Petición:  {"id": <opcional>, "command": "<orden>", ...parámetros}
 // Respuesta: {"id": <el mismo>, "ok": true, "result": {...}}  o  {"id": ..., "ok": false, "error": "..."}
 //
-// Órdenes: "version", "list", "spectrum" (ver docs/protocolo.md).
+// Órdenes: "version", "list", "spectrum", "fit" (ver docs/protocolo.md).
 #include "moss/isotope.hpp"
 #include "moss/json.hpp"
 #include "moss/material.hpp"
@@ -30,6 +30,7 @@ public:
 private:
     Json commandList() const;
     Json commandSpectrum(const Json& req) const;
+    Json commandFit(const Json& req) const;   // engine_fit.cpp
 
     std::string dataDir_;
     IsotopeLibrary isotopes_;

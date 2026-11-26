@@ -23,6 +23,8 @@ set(MOSS_SOURCES
     src/transmission.cpp
     src/velocity.cpp
     src/engine.cpp
+    src/fit.cpp
+    src/engine_fit.cpp
     src/moss_api.cpp
 )
 
@@ -37,6 +39,11 @@ target_compile_definitions(mossengine PRIVATE MOSS_BUILDING_DLL)
 set_target_properties(mossengine PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON)
+
+# El ajuste calcula el jacobiano en paralelo
+find_package(Threads REQUIRED)
+target_link_libraries(moss_core PUBLIC Threads::Threads)
+target_link_libraries(mossengine PRIVATE Threads::Threads)
 
 foreach(t moss_core mossengine)
     if(MSVC)

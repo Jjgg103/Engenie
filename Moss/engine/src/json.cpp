@@ -85,6 +85,13 @@ const Json& Json::operator[](size_t i) const {
     return a[i];
 }
 
+Json& Json::at(size_t i) {
+    if (type_ != Type::Array) typeError("lista");
+    if (i >= arr_->size()) throw JsonError("JSON: índice fuera de la lista");
+    if (arr_.use_count() > 1) arr_ = std::make_shared<Array>(*arr_);   // copia al escribir
+    return (*arr_)[i];
+}
+
 void Json::push_back(Json v) {
     if (type_ == Type::Null) { type_ = Type::Array; arr_ = std::make_shared<Array>(); }
     if (type_ != Type::Array) typeError("lista");

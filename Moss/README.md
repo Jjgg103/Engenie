@@ -19,7 +19,7 @@ validarlo.
 ```bash
 cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Moss/engine/build -j
-./Moss/engine/build/moss_validation      # 51 comprobaciones, < 1 s
+./Moss/engine/build/moss_validation      # 66 comprobaciones, ~3 s
 echo '{"command":"spectrum","velocity":{"min":-10,"max":10,"channels":512},
        "layers":[{"material":"Fe","thickness":3000,"sites":[{"magnetic_field":33,"isotropic":true}]}]}' \
   | ./Moss/engine/build/moss_cli
@@ -45,6 +45,23 @@ Dispersión nuclear hacia delante con polarización, para cualquier isótopo de 
   una FFT.
 - **Barridos** del transductor: lineal, triangular, sinusoidal y cuadrado, con submuestras por
   canal y plegado, como en Interactive_Moss.
+
+## Ajuste
+
+La orden `fit` ajusta cuentas por canal con Levenberg–Marquardt. Los parámetros libres son rutas
+JSON dentro de la petición de `spectrum` (`/layers/0/sites/1/quadrupole`), y la línea base son las
+cuentas fuera de resonancia, con pendiente y curvatura opcionales. El jacobiano se calcula por
+diferencias centradas en paralelo. Los límites se imponen proyectando el paso, con conjunto activo.
+El ajuste se para cuando EDM < 10⁻⁴ (como MIGRAD) y devuelve los errores, las covarianzas y las
+correlaciones, escaladas por √χ²_ν o absolutas. `src/fit.cpp` es independiente de Mössbauer.
+
+La validación comprueba:
+- la covarianza exacta de una recta;
+- la recuperación sin ruido de un sextete más un doblete (7 parámetros);
+- los canales sin plegar de una onda triangular;
+- 24 ajustes con ruido de Poisson: los pulls (ajustado − verdadero)/error tienen media −0,10,
+  desviación 0,94 y ⟨χ²_ν⟩ = 1,01;
+- los límites y los mensajes de error.
 
 ## Validación contra Nexus 2.0
 
@@ -75,10 +92,10 @@ Pd por encima de 30 keV (se cae), así que ahí se usa la media geométrica de R
 
 ## Estado
 
-Hecho: modelo directo (espectros) y `moss_cli` con `version`, `list` y `spectrum`.
+Hecho: modelo directo (espectros), ajuste Levenberg–Marquardt con errores y `moss_cli` con
+`version`, `list`, `spectrum` y `fit`.
 
 Siguiente:
-1. Ajuste por mínimos cuadrados (Levenberg–Marquardt) con errores.
-2. Sesión del editor de componentes, con restricciones y los acoplamientos δ₁, ε₁ de Mod Simple.
-3. Verificación de espectros experimentales (calibración, descomposición, huellas).
-4. La biblioteca compartida con API C.
+1. Sesión del editor de componentes, con restricciones y los acoplamientos δ₁, ε₁ de Mod Simple.
+2. Verificación de espectros experimentales (calibración, descomposición, huellas).
+3. La biblioteca compartida con API C.

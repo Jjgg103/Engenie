@@ -108,6 +108,68 @@ Espectro de transmisión de una muestra de una o varias capas.
 La intensidad es la transmitida relativa al haz incidente: incluye la atenuación electrónica
 e^(−μd), así que fuera de resonancia vale e^(−electronic_thickness) y no 1.
 
+### `fit`
+
+Ajuste por mínimos cuadrados (Levenberg–Marquardt) de un espectro medido. El modelo es una
+petición de `spectrum` y los parámetros libres se señalan con **rutas JSON** (RFC 6901) dentro de
+ella.
+
+```json
+{
+  "command": "fit",
+  "model": {"isotope": "Fe57", "velocity": {"min": -10, "max": 10, "channels": 512},
+            "layers": [{"material": "Fe", "thickness": 1500,
+                        "sites": [{"magnetic_field": 31, "isomer": 0.05, "isotropic": true}]}]},
+  "data": {"counts": [998213, 1001544, ...]},
+  "parameters": [
+    {"path": "/layers/0/sites/0/magnetic_field", "name": "B", "min": 0, "max": 60},
+    {"path": "/layers/0/sites/0/isomer"},
+    {"path": "/layers/0/sites/0/broadening", "value": 1.2},
+    {"path": "/layers/0/thickness"}
+  ],
+  "baseline": {"fit": true, "slope": 0, "fit_slope": false, "curvature": 0, "fit_curvature": false},
+  "options": {"max_iterations": 200, "tolerance": 1e-4, "errors": "scaled", "threads": 0}
+}
+```
+
+**Modelo de las cuentas**: N(v) = B·(1 + s·v + c·v²)·I(v)/e^(−μd), donde I es la intensidad de
+`spectrum` y e^(−μd) su valor fuera de resonancia. Así B son las cuentas fuera de resonancia aunque
+se ajuste el espesor. B se ajusta siempre, salvo con `baseline.fit: false`. Si falta
+`baseline.counts`, su valor inicial se estima por mínimos cuadrados con el modelo de partida.
+
+| Campo | Significado |
+|-------|-------------|
+| `data.counts` | Cuentas por punto: tantas como el espectro del modelo (plegado) o, con onda triangular o sinusoidal, tantas como canales sin plegar (se detecta por la longitud). |
+| `data.sigma` | Incertidumbres. Si faltan, Poisson: √max(N, 1). |
+| `parameters[].path` | Ruta al número que se ajusta: `/layers/0/thickness`, `/layers/0/sites/1/quadrupole`, `/layers/0/sites/0/distributions/0/fwhm`, `/source/fwhm`, `/layers/0/material/abundance`. Para ajustar un campo del material, escríbalo como `{"base": "Fe", …}`, no como cadena. Un campo que falta en un sitio toma su valor por defecto. |
+| `parameters[].value` | Valor inicial (si no, el que hay en el modelo). |
+| `parameters[].min`, `max` | Límites. Si faltan, los físicos: `weight`, `thickness`, `density_g_cm3` ≥ 0; `quadrupole_asymmetry`, `lamb_moessbauer`, `abundance` en [0, 1]; `broadening` y `source.fwhm` ≥ 0,5 Γ; la `fwhm` de una distribución ≥ 0. `null` = sin límite. |
+| `parameters[].step` | Paso de la derivada numérica (por defecto 10⁻³ de max(\|valor\|, escala típica)). |
+| `parameters[].name` | Nombre en la respuesta (por defecto la ruta). |
+| `options.tolerance` | Se para cuando la distancia estimada al mínimo EDM = ½ gᵀA⁻¹g baja de este valor, en unidades de χ² (10⁻⁴: los parámetros quedan a ~0,01σ del óptimo). |
+| `options.errors` | `scaled` (por defecto): errores multiplicados por √χ²_ν. `absolute`: los de las σ de los datos. |
+| `options.threads` | Hilos para el jacobiano (0 = todos los núcleos). |
+
+**Respuesta**:
+
+```json
+{"converged": true, "reason": "EDM < tolerancia", "iterations": 8, "evaluations": 104,
+ "chi2": 486.9, "dof": 507, "chi2_reduced": 0.960, "edm": 2.7e-8, "errors": "scaled",
+ "parameters": [{"name": "B", "path": "/layers/0/sites/0/magnetic_field", "value": 33.001,
+                 "error": 0.004, "start": 31, "min": 0, "max": 60, "at_limit": false}, ...,
+                {"name": "baseline.counts", "value": 1000050, "error": 53, ...}],
+ "covariance": [[...]], "correlation": [[...]],       // en el orden de "parameters"
+ "model": {...},                                      // la petición de spectrum con los valores ajustados
+ "baseline": {"counts": 1000050, "slope": 0, "curvature": 0},
+ "spectrum": {"velocity": [...], "counts": [...], "sigma": [...], "fit": [...],
+              "residuals": [...], "unfolded": false},  // residuos (N − ajuste)/σ
+ "warnings": []}
+```
+
+Un parámetro que queda en un límite hacia el que empuja el gradiente se congela y sale con
+`"error": null` y `"at_limit": true`. Si unos parámetros son redundantes (por ejemplo, el peso del
+único sitio de una capa), se avisa en `warnings` y su error no es fiable.
+
 ## Uso desde C#
 
 ```csharp
