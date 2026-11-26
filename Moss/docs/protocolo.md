@@ -325,6 +325,33 @@ respuesta trae el error y la sesión se queda como estaba.
 
 ## Uso desde C#
 
+La forma recomendada es la biblioteca compartida `libmossengine` (`mossengine.dll` en Windows) con
+el binding `sim/Moss.Interop`. Es el mismo JSON que `moss_cli`, pero en el mismo proceso y sin
+copiar los datos por una tubería. El proyecto compila el motor con CMake y copia la biblioteca
+nativa y `data/` junto al ejecutable.
+
+```csharp
+using Moss.Interop;
+using System.Text.Json.Nodes;
+
+using var moss = new MossEngine();                       // datos: data/ junto a la biblioteca
+JsonNode r = moss.Request(new JsonObject {               // el "result"; MossException si "ok" es false
+    ["command"] = "spectrum",
+    ["velocity"] = new JsonObject { ["min"] = -10, ["max"] = 10, ["channels"] = 512 },
+    ["layers"] = new JsonArray(new JsonObject { ["material"] = "Fe", ["thickness"] = 1500,
+        ["sites"] = new JsonArray(new JsonObject { ["magnetic_field"] = 33, ["isotropic"] = true }) }) });
+JsonNode a = await moss.RequestAsync(analyzeRequest);    // para no bloquear la interfaz
+```
+
+`sim/Moss.Interop.Check` recorre lo que hará la interfaz (simular, verificar, `session_load`,
+`session_set`, `session_fit`) y sirve de ejemplo: `dotnet run --project sim/Moss.Interop.Check`.
+
+API C (`engine/include/moss/moss_api.h`): `moss_create(data_dir)`, `moss_request(engine, json)`
+(la respuesta hay que liberarla con `moss_free`), `moss_destroy`, `moss_version`, `moss_data_dir` y
+`moss_last_error`. Un motor se puede usar desde varios hilos a la vez.
+
+También se puede lanzar `moss_cli` como proceso permanente:
+
 ```csharp
 var psi = new ProcessStartInfo("moss_cli") {
     RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false,

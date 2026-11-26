@@ -49,7 +49,8 @@ set_target_properties(mossengine PROPERTIES
 # El ajuste calcula el jacobiano en paralelo
 find_package(Threads REQUIRED)
 target_link_libraries(moss_core PUBLIC Threads::Threads)
-target_link_libraries(mossengine PRIVATE Threads::Threads)
+target_link_libraries(mossengine PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+target_link_libraries(moss_core PUBLIC ${CMAKE_DL_LIBS})
 
 foreach(t moss_core mossengine)
     if(MSVC)
@@ -66,6 +67,11 @@ if(MOSS_BUILD_TESTS)
     # Datos y espectros de referencia de Nexus (Moss/data, Moss/reference/cases.json)
     target_compile_definitions(moss_validation PRIVATE MOSS_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     add_test(NAME validation COMMAND moss_validation)
+    # La biblioteca compartida como la verá C#: solo la API C, con los datos buscados junto a la
+    # biblioteca (engine/build/../../data)
+    add_executable(moss_capi_test tests/capi_test.cpp)
+    target_link_libraries(moss_capi_test PRIVATE mossengine Threads::Threads)
+    add_test(NAME capi COMMAND moss_capi_test)
 endif()
 
 if(MOSS_BUILD_CLI)

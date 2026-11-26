@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Binding de C# del motor Mössbauer (libmossengine, API C de engine/include/moss/moss_api.h).
+       Compila el motor con CMake antes de compilar (desactivar con -p:SkipNativeBuild=true) y copia
+       la biblioteca nativa y la carpeta data/ junto a la salida de quien lo use. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Moss.Interop</RootNamespace>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <MossRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))</MossRoot>
+    <EngineDir>$(MossRoot)/engine</EngineDir>
+    <EngineBuildDir Condition="'$(EngineBuildDir)' == ''">$(EngineDir)/build</EngineBuildDir>
+    <CMakeExe Condition="'$(CMakeExe)' == ''">cmake</CMakeExe>
+  </PropertyGroup>
+
+  <Target Name="BuildNativeEngine" BeforeTargets="BeforeBuild" Condition="'$(SkipNativeBuild)' != 'true'">
+    <Exec Command="&quot;$(CMakeExe)&quot; -S &quot;$(EngineDir)&quot; -B &quot;$(EngineBuildDir)&quot; -DCMAKE_BUILD_TYPE=Release"
+          Condition="!Exists('$(EngineBuildDir)/CMakeCache.txt')" />
+    <Exec Command="&quot;$(CMakeExe)&quot; --build &quot;$(EngineBuildDir)&quot; --config Release --target mossengine -j 8" />
+  </Target>
+
+  <!-- La biblioteca nativa y los datos van a la salida de los proyectos que referencian este -->
+  <ItemGroup>
+    <None Include="$(EngineBuildDir)/libmossengine.so" Condition="Exists('$(EngineBuildDir)/libmossengine.so')"
+          Link="libmossengine.so" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(EngineBuildDir)/libmossengine.dylib" Condition="Exists('$(EngineBuildDir)/libmossengine.dylib')"
+          Link="libmossengine.dylib" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(EngineBuildDir)/Release/mossengine.dll" Condition="Exists('$(EngineBuildDir)/Release/mossengine.dll')"
+          Link="mossengine.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(EngineBuildDir)/mossengine.dll" Condition="Exists('$(EngineBuildDir)/mossengine.dll')"
+          Link="mossengine.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(MossRoot)/data/**" Link="data/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+</Project>

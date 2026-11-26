@@ -9,7 +9,8 @@ validarlo.
 
 | Carpeta | Contenido |
 |---------|-----------|
-| `engine/` | Motor C++ → `moss_cli` (JSON), `libmossengine.so` (API C, en preparación) y pruebas. Abrir en CLion. |
+| `engine/` | Motor C++ → `moss_cli` (JSON), `libmossengine.so` (API C) y pruebas. Abrir en CLion. |
+| `sim/` | C#: `Moss.Interop` (binding de `libmossengine`) y `Moss.Interop.Check` (comprobación y ejemplo). Aquí irá la interfaz. Abrir `Moss.sln` en Rider. |
 | `data/` | Isótopos, materiales y secciones eficaces electrónicas (JSON); huellas de los materiales (`fingerprints.txt`) y temperaturas de Debye y orden magnético (`material_physics.json`) para el análisis. |
 | `reference/` | Scripts con Nexus: exportar los datos y generar los espectros de referencia; `make_analysis_references.py` resuelve con el Interactive_Moss original los casos del análisis. |
 | `docs/` | `protocolo.md` (protocolo JSON de `moss_cli`) e `informe_tecnico.pdf` (decisiones, física, proceso y validación). |
@@ -20,6 +21,8 @@ validarlo.
 cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Moss/engine/build -j
 ./Moss/engine/build/moss_validation      # 136 comprobaciones, 10-25 s (139 con MOSS_SPECTRA)
+./Moss/engine/build/moss_capi_test       # la biblioteca compartida por su API C, con 8 hilos
+dotnet run --project Moss/sim/Moss.Interop.Check   # el binding de C# (compila el motor él solo)
 echo '{"command":"spectrum","velocity":{"min":-10,"max":10,"channels":512},
        "layers":[{"material":"Fe","thickness":3000,"sites":[{"magnetic_field":33,"isotropic":true}]}]}' \
   | ./Moss/engine/build/moss_cli
@@ -165,9 +168,12 @@ Hecho:
 - el análisis de espectros experimentales: calibración, plegado, descomposición, verificación con
   las huellas, refinamiento y comparación de candidatos;
 - `moss_cli` con `version`, `list`, `spectrum`, `fit`, `prepare`, `analyze`, `refine`, `compare` y
-  `session_*` (incluida `session_load`).
+  `session_*` (incluida `session_load`);
+- la biblioteca compartida `libmossengine` con API C (las mismas órdenes en JSON) y su binding de
+  C#, `sim/Moss.Interop`, comprobado con el recorrido completo de la interfaz.
 
-Siguiente:
-1. La biblioteca compartida con API C.
-2. Lo que Interactive_Moss no usa de Nexus: ensanchamiento gaussiano, textura, factor de la fuente
-   distinto de 1 y filtrado temporal.
+Siguiente: la interfaz en C# sobre `Moss.Interop`, con las ventanas de Interactive_Moss
+(simulación, verificación, editor de componentes).
+
+No hace falta para la interfaz, porque Interactive_Moss no lo usa: ensanchamiento gaussiano, textura,
+factor de la fuente distinto de 1 y filtrado temporal de Nexus.

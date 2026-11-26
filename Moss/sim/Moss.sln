@@ -1,0 +1,28 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Moss.Interop", "Moss.Interop\Moss.Interop.csproj", "{CA676DCA-4641-4A2A-A6EF-48F866ED8B59}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Moss.Interop.Check", "Moss.Interop.Check\Moss.Interop.Check.csproj", "{3D3F8231-496E-4EB8-A1C4-609D57D5ACAA}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{CA676DCA-4641-4A2A-A6EF-48F866ED8B59}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CA676DCA-4641-4A2A-A6EF-48F866ED8B59}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CA676DCA-4641-4A2A-A6EF-48F866ED8B59}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CA676DCA-4641-4A2A-A6EF-48F866ED8B59}.Release|Any CPU.Build.0 = Release|Any CPU
+		{3D3F8231-496E-4EB8-A1C4-609D57D5ACAA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{3D3F8231-496E-4EB8-A1C4-609D57D5ACAA}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{3D3F8231-496E-4EB8-A1C4-609D57D5ACAA}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{3D3F8231-496E-4EB8-A1C4-609D57D5ACAA}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

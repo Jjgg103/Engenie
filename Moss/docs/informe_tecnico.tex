@@ -30,7 +30,7 @@
 
 \title{\textbf{Moss}\\[4pt]
   \large Informe técnico: motor de espectroscopía Mössbauer en C++.\\
-  Fase 1 --- modelo directo, \texttt{moss\_cli} y validación contra Nexus}
+  Modelo directo, ajuste, editor de componentes, análisis de espectros experimentales y API C}
 \author{Juan José García Gil\thanks{Desarrollado con la ayuda de Claude (Anthropic), un asistente
   de inteligencia artificial, a través de Claude Code.}}
 \date{26 de noviembre de 2026}
@@ -40,13 +40,21 @@
 
 \begin{abstract}
 \noindent Moss es el motor de cálculo de Interactive\_Moss reescrito en C++17, sin Python y sin
-la librería Nexus, para servir a una nueva interfaz en C\#. Esta primera fase implementa el modelo
-directo ---el espectro de transmisión Mössbauer de una muestra de una o varias capas, con
-cualquier isótopo de la biblioteca--- con física propia, y lo expone en el ejecutable
-\texttt{moss\_cli}, que se comunica por JSON. El informe recoge las decisiones tomadas, la física
-implementada, cómo se determinaron las convenciones de Nexus, la validación (51 comprobaciones
-automáticas, 29 de ellas contra espectros de Nexus 2.0, que coinciden en menos de
-$2\cdot10^{-5}$) y lo que queda pendiente.
+la librería Nexus, para servir a una nueva interfaz en C\#. Implementa con física propia:
+\begin{itemize}
+\item el modelo directo: el espectro de transmisión de una muestra de una o varias capas, con
+  cualquier isótopo de la biblioteca;
+\item el ajuste por Levenberg–Marquardt, con errores, covarianzas y restricciones;
+\item el editor de componentes, con los acoplamientos $\delta_1$ y $\varepsilon_1$ y una sesión con
+  estado;
+\item el análisis de espectros experimentales: calibración, descomposición, verificación con las
+  huellas de los materiales y refinamiento.
+\end{itemize}
+Todo se expone por JSON, con el ejecutable \texttt{moss\_cli} o con la biblioteca compartida
+\texttt{libmossengine}, que lleva un binding de C\#. El informe recoge las decisiones, la física,
+el proceso y la validación: 136 comprobaciones automáticas. Entre ellas, 29 espectros de Nexus 2.0,
+que coinciden en menos de $2\cdot10^{-5}$, y 22 análisis del Interactive\_Moss original, que
+coinciden en menos de $0{,}01\sigma$.
 \end{abstract}
 
 \tableofcontents
@@ -98,6 +106,14 @@ Clase / módulo & Función \\
 \texttt{FFT} & FFT radix-2 1D (adaptada de la de Bose) para la convolución en rejillas grandes. \\
 \texttt{VelocityScan} & Formas de onda del transductor, submuestras por canal y plegado. \\
 \texttt{Engine} & Fachada: carga los datos y atiende las peticiones JSON. \\
+\texttt{levenbergMarquardt} & Ajuste genérico con límites, jacobiano en paralelo y covarianza
+  (\archivo{fit.cpp}). \\
+\texttt{JsonPath}, \texttt{Constraint} & Rutas JSON a los parámetros y restricciones entre ellos. \\
+\texttt{Engine::Session} & Estado del editor de componentes entre peticiones. \\
+\texttt{analysis::Decomposer} & Preparar y descomponer un espectro experimental. \\
+\texttt{analysis::Fingerprint} & Huellas de los materiales, temperatura y verificación. \\
+\texttt{amath} & Lo que el original tomaba de scipy: Voigt, picos, $\chi^2$, Brent, Debye. \\
+\texttt{moss\_api} & API C de la biblioteca compartida. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -219,7 +235,8 @@ por caso con Nexus para fijar las convenciones que su documentación no deja cla
 
 \section{Validación}
 
-\archivo{engine/tests/validation.cpp} hace 51 comprobaciones:
+\archivo{engine/tests/validation.cpp} hace 136 comprobaciones (139 con los espectros reales). Las
+51 del modelo directo son:
 \begin{itemize}
 \item piezas numéricas: Clebsch–Gordan, ortogonalidad, Jacobi frente a $VDV^\dagger$,
   exponencial $2\times2$ frente a Taylor y JSON;
@@ -263,34 +280,146 @@ Además, las cuatro formas de onda coinciden con el \archivo{moss\_engine.py} ac
 $4\cdot10^{-6}$, que es el redondeo a 6 decimales de su archivo de salida. En el modo lineal la
 diferencia es de $1{,}8\cdot10^{-4}$, y es el error de discretización de Nexus con 512 canales.
 
+
+\section{Ajuste}
+
+La orden \texttt{fit} ajusta cuentas por canal. Los parámetros libres se señalan con rutas JSON
+(RFC~6901) dentro de la petición de \texttt{spectrum}, por ejemplo
+\texttt{/layers/0/sites/1/quadrupole}. La línea base es
+\[
+N(v)=B\,(1+s\,v+c\,v^2)\,\big[(1-\beta)\,I(v)/\ee^{-\mu d}+\beta\big],
+\]
+con $B$ las cuentas fuera de resonancia y $\beta$ el fondo no resonante. El algoritmo
+(\archivo{fit.cpp}) no depende de Mössbauer:
+\begin{itemize}
+\item el jacobiano se calcula por diferencias centradas en paralelo;
+\item el paso de Marquardt se resuelve en la base escalada y se proyecta en los límites: un
+  parámetro que el paso saca de su intervalo se deja en el límite y se resuelve para los demás;
+\item un parámetro en un límite hacia el que empuja el gradiente se congela (conjunto activo).
+\end{itemize}
+El ajuste se para por cuatro criterios:
+\begin{itemize}
+\item la distancia estimada al mínimo, $\mathrm{EDM}=\tfrac12 g^{\mathsf T}A^{-1}g<10^{-4}$, como
+  MIGRAD;
+\item opcionalmente, los \texttt{ftol} y \texttt{xtol} de \texttt{scipy.optimize.least\_squares};
+\item un criterio de estancamiento: diez pasos que bajan $\chi^2$ menos de 0,01 en total. Hace
+  falta en los valles curvos y casi degenerados, como el de espesor y fondo, donde Gauss–Newton
+  avanzaba a pasos minúsculos durante cientos de iteraciones;
+\item el máximo de iteraciones.
+\end{itemize}
+La covarianza es la pseudoinversa de $J^{\mathsf T}J$ en la base de correlaciones, y avisa de los
+parámetros redundantes. Los errores se escalan por defecto por $\sqrt{\chi^2_\nu}$.
+
+Validación: la covarianza de una recta coincide con la exacta en $10^{-8}$ y un espectro sin ruido
+se recupera con 7 parámetros. Con 24 ajustes con ruido de Poisson, los \emph{pulls}
+(ajustado $-$ verdadero)/error tienen media $-0{,}10$ y desviación $0{,}94$, y
+$\langle\chi^2_\nu\rangle=1{,}01$.
+
+\section{Editor de componentes}
+
+Es el Mod Simple de Interactive\_Moss. Tiene tres piezas:
+\begin{itemize}
+\item \textbf{Acoplamientos.} Cualquier distribución lleva \texttt{couplings}. En cada punto, el
+  parámetro acoplado se desplaza en proporción al distribuido:
+  $\mathrm{IS}=\overline{\mathrm{IS}}+\delta_1(\mathrm{QS}-\overline{\mathrm{QS}})$, o
+  $\varepsilon=\bar\varepsilon+\varepsilon_1(B-\bar B)$. Una distribución acoplada coincide en
+  $10^{-12}$ con sus sitios discretos desplazados.
+\item \textbf{Restricciones.} Un parámetro vale $k\cdot x+c$ de otro, sin cadenas ni ciclos. Valen
+  en \texttt{spectrum}, en \texttt{fit} (el ligado hereda $|k|$ veces el error de su referencia) y
+  en la sesión.
+\item \textbf{Sesión.} Las órdenes \texttt{session\_*} guardan el modelo, los datos, la línea base
+  y las reglas. Cada orden es atómica: si el modelo resultante no se puede calcular, la sesión no
+  cambia. Al quitar un componente, sus reglas desaparecen y las de los posteriores se renumeran.
+  Mover un control cuesta unos 30\,ms con las curvas de cada componente.
+\end{itemize}
+
+\section{Análisis de espectros experimentales}
+
+Es el port de \archivo{analisis.py}, \archivo{fisica.py} y \archivo{refinar.py}, para isótopos
+de transición $1/2\to3/2$. Tiene cuatro órdenes:
+\begin{itemize}
+\item \texttt{prepare}: calibra con $\alpha$-Fe (recta por rama, más un término cuadrático si el
+  BIC lo pide), con un \texttt{.cal} de Recoil o con la velocidad máxima, y pliega por simetría.
+\item \texttt{analyze}: descompone el espectro en singletes, dobletes y sextetes, con o sin
+  distribución (perfil de Voigt), con una búsqueda en haz y BIC. Después lo verifica con las
+  huellas: una prueba $\chi^2$ con escala, referencia y temperatura libres si no se conocen. A
+  otra temperatura aplica el Doppler de segundo orden (Debye) y la imanación (Brillouin o
+  Kuz'min).
+\item \texttt{refine}: ajusta un candidato con el modelo completo.
+\item \texttt{compare}: refina varios candidatos y los ordena por BIC.
+\end{itemize}
+\texttt{session\_load} abre el editor con un candidato refinado.
+
+Lo que daba scipy se reimplementó (\archivo{analysis\_math.cpp}) y coincide con scipy en
+$10^{-9}$ o mejor:
+\begin{itemize}
+\item la función de Faddeeva de Weideman ($N=40$);
+\item \texttt{find\_peaks} con prominencia;
+\item la $\chi^2$ de supervivencia;
+\item Brent acotado;
+\item las integrales de Debye.
+\end{itemize}
+Los ajustes de los puntos de partida van en paralelo.
+
+\textbf{Validación.} \archivo{reference/make\_analysis\_references.py} reproduce los escenarios
+de las pruebas del original y los resuelve con él: sintéticos con ruido de Poisson, calibración
+con $\alpha$-Fe, plegado por simetría y muestras gruesas simuladas con Nexus, de \iso{57}{Fe} y
+\iso{119}{Sn}, más tres espectros reales. En los 25, Moss da los mismos componentes, alternativas,
+veredicto y materiales, con todos los parámetros a menos de $0{,}007\sigma$. Cada análisis tarda
+como mucho 0,9\,s. En el refinamiento, las fracciones de cada fase coinciden con las de
+\archivo{refinar.py} (Nexus) en 0,001, y $\chi^2_\nu$ y el $\chi^2$ de las huellas, en 0,004.
+
+\textbf{Lo que se encontró.}
+\begin{itemize}
+\item Un doblete con QS$<0$ y razón $r$ es el mismo que uno con QS$>0$ y razón $1/r$. El original
+  pasaba $|$QS$|$ al refinamiento sin invertir la razón, y la textura quedaba al revés. Moss deja
+  los dobletes en forma canónica, con QS$\ge0$.
+\item Con un número par de canales, Nexus desplaza los espectros de \iso{119}{Sn} un paso de la
+  rejilla: $+0{,}0155$\,mm/s con 512 canales en $\pm4$\,mm/s, y la mitad con 1024. Con un número
+  impar, o con \iso{57}{Fe}, no. Moss da el IS correcto de esos datos.
+\end{itemize}
+
+\section{API C y binding de C\#}
+
+\texttt{libmossengine} (\archivo{moss\_api.h}) exporta siete funciones. La principal es
+\texttt{moss\_request}: una petición JSON y su respuesta JSON, con las mismas órdenes que
+\texttt{moss\_cli}. \texttt{moss\_create(NULL)} busca \archivo{data/} junto a la biblioteca, y
+un motor se puede usar desde varios hilos (se comprueba con 8 a la vez). \archivo{sim/Moss.Interop}
+es el binding de C\#: \texttt{MossEngine.Request} y \texttt{RequestAsync}, con los errores como
+\texttt{MossException}. El proyecto compila el motor con CMake y copia la biblioteca y los datos
+junto al ejecutable. \archivo{sim/Moss.Interop.Check} recorre lo que hará la interfaz: simular,
+verificar, cargar en el editor, mover un control y ajustar.
+
 \section{Rendimiento}
 
 Un espectro de \iso{57}{Fe} tarda 10--40\,ms. Con 1024 canales en onda triangular (16\,384
 velocidades) y una distribución de 31 puntos tarda 0,16\,s, contando el arranque del proceso. La
-validación completa tarda 0,85\,s. La FFT redujo el caso de \iso{161}{Dy} con unas 87\,000
-velocidades de 32\,s a 0,1\,s.
+FFT redujo el caso de \iso{161}{Dy} con unas 87\,000 velocidades de 32\,s a 0,1\,s. Otros tiempos:
+\begin{itemize}
+\item un ajuste de 5 parámetros con 512 canales: 0,36\,s;
+\item un análisis: de 0,01 a 0,9\,s;
+\item un refinamiento: de 0,2 a 3\,s;
+\item la validación completa: 10--25\,s.
+\end{itemize}
 
 \section{Protocolo}
 
-\archivo{docs/protocolo.md} describe el protocolo completo. En resumen, \texttt{moss\_cli} lee una
-petición JSON por línea y responde una línea:
-\verb|{"id":…, "ok":true, "result":{…}}| o \verb|{"ok":false, "error":"…"}|. Órdenes:
-\texttt{version}, \texttt{list} (isótopos y materiales) y \texttt{spectrum} (capas, sitios con
-los nombres de Nexus, barrido de velocidad, fuente y espectros por capa).
+\archivo{docs/protocolo.md} describe el protocolo completo. Las órdenes son:
+\begin{itemize}
+\item \texttt{version} y \texttt{list};
+\item \texttt{spectrum} (con \texttt{constraints}, \texttt{per\_layer} y \texttt{per\_site});
+\item \texttt{fit};
+\item \texttt{prepare}, \texttt{analyze}, \texttt{refine} y \texttt{compare};
+\item \texttt{session\_open}, \texttt{\_load}, \texttt{\_state}, \texttt{\_set},
+  \texttt{\_constrain}, \texttt{\_fit}, \texttt{\_add}, \texttt{\_remove},
+  \texttt{\_restore} y \texttt{\_close}.
+\end{itemize}
 
-\section{Pendiente}
+\section{Siguiente}
 
-\begin{enumerate}
-\item Ajuste por mínimos cuadrados (Levenberg–Marquardt) con errores de la covarianza: lo que hoy
-  hacen \texttt{nx.Fit}, \archivo{refinar.py} y el editor.
-\item Sesión del editor de componentes: proceso permanente con estado, restricciones entre
-  componentes y acoplamientos $\delta_1$, $\varepsilon_1$ de Mod Simple.
-\item Verificación de espectros experimentales: calibración, plegado, descomposición en
-  lorentzianas o Voigt con BIC, huellas de los materiales y prueba $\chi^2$ (\archivo{analisis.py},
-  \archivo{fisica.py}).
-\item Biblioteca compartida con API C.
-\item Lo que no se ha implementado de Nexus porque Interactive\_Moss no lo usa: ensanchamiento
-  gaussiano, textura, factor de la fuente distinto de 1 y el filtrado temporal.
-\end{enumerate}
+El siguiente paso es la interfaz en C\# sobre \archivo{sim/Moss.Interop}, con las ventanas de
+Interactive\_Moss: simulación, verificación y editor de componentes. No hace falta implementar lo
+de Nexus que Interactive\_Moss no usa: ensanchamiento gaussiano, textura, factor de la fuente
+distinto de 1 y filtrado temporal.
 
 \end{document}
