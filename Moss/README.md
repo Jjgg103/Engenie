@@ -13,7 +13,7 @@ validarlo.
 | `sim/` | C#: `Moss.App` (la interfaz, Avalonia), `Moss.Interop` (binding de `libmossengine`) y `Moss.Interop.Check` (comprobación y ejemplo). Abrir `Moss.sln` en Rider. |
 | `data/` | Isótopos, materiales y secciones eficaces electrónicas (JSON); huellas de los materiales (`fingerprints.txt`) y temperaturas de Debye y orden magnético (`material_physics.json`) para el análisis. |
 | `reference/` | Scripts con Nexus: exportar los datos y generar los espectros de referencia; `make_analysis_references.py` resuelve con el Interactive_Moss original los casos del análisis. |
-| `docs/` | `protocolo.md` (protocolo JSON de `moss_cli`) e `informe_tecnico.pdf` (decisiones, física, proceso y validación). |
+| `docs/` | `protocolo.md` (protocolo JSON de `moss_cli`), `informe_tecnico.pdf` (decisiones, física, proceso y validación del motor) e `interfaz.md` (guía técnica de la interfaz: organización, pruebas, problemas resueltos y lo siguiente). |
 
 ## Compilar y probar
 
@@ -173,8 +173,8 @@ Hecho:
 - la biblioteca compartida `libmossengine` con API C (las mismas órdenes en JSON) y su binding de
   C#, `sim/Moss.Interop`, comprobado con el recorrido completo de la interfaz.
 
-En curso: la interfaz en C# (`sim/Moss.App`, Avalonia 11), con la estructura de Bose: controles a
-la izquierda y espectro a la derecha. Hecha la simulación con los dos modos de controles del
+En curso: la interfaz en C# (`sim/Moss.App`, Avalonia 11; detalles en `docs/interfaz.md`), con la
+estructura de Bose: controles a la izquierda y espectro a la derecha. Hecha la simulación con los dos modos de controles del
 original y la antigua ventana «Interactive» integrada: con «Actualización en vivo» el espectro sigue
 a los deslizadores. La vista «Mössbauer 3D» está reservada (`Layers/Moss3DLayer.cs`) para una
 versión posterior.
@@ -201,8 +201,9 @@ latencia mediana del control a la pantalla 9–22 ms.
   identificar en `~/.local/share/Moss/HuellasUsuario.txt` (mismo formato que
   `data/fingerprints.txt`), que se usa en las verificaciones siguientes.
 
-Siguiente en la interfaz: editor de componentes (sesión del motor), solapamiento de fases y los
-efectos experimentales de la ventana Interactive (ruido, no linealidad, deriva).
+Siguiente en la interfaz (plan en `docs/interfaz.md`): editor de componentes (sesión del motor),
+solapamiento de fases, los efectos experimentales de la ventana Interactive (ruido, no linealidad,
+deriva) y la vista Mössbauer 3D.
 
 No hace falta para la interfaz, porque Interactive_Moss no lo usa: ensanchamiento gaussiano, textura,
 factor de la fuente distinto de 1 y filtrado temporal de Nexus.
