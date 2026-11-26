@@ -30,10 +30,12 @@
   <DockPanel>
     <!-- Barra superior -->
     <Border DockPanel.Dock="Top" Background="#121216">
+      <Grid ColumnDefinitions="Auto,*">
       <Menu Background="#121216">
         <MenuItem Header="_Archivo">
           <MenuItem Header="Generar espectro" Command="{Binding GenerateCommand}" InputGesture="F5" />
-          <MenuItem Header="Guardar espectro…" Click="OnSave" InputGesture="Ctrl+S" />
+          <MenuItem Header="Guardar espectro simulado…" Click="OnSave" InputGesture="Ctrl+S" />
+          <MenuItem Header="Cargar espectro experimental…" Click="OnLoadExperimental" InputGesture="Ctrl+O" />
           <Separator />
           <MenuItem Header="Salir" Click="OnExit" />
         </MenuItem>
@@ -45,6 +47,10 @@
           <MenuItem Header="Acerca de Moss" Click="OnAbout" />
         </MenuItem>
       </Menu>
+      <!-- Espacio de trabajo: simulación o verificación de un espectro experimental -->
+      <TabStrip Grid.Column="1" ItemsSource="{Binding Workspaces}" SelectedIndex="{Binding WorkspaceIndex}"
+                Margin="24,0,0,0" VerticalAlignment="Center" Classes="workspace" />
+      </Grid>
     </Border>
 
     <!-- Barra de estado -->
@@ -54,8 +60,8 @@
 
     <Grid ColumnDefinitions="360,4,*">
       <!-- Panel izquierdo: controles -->
-      <ScrollViewer Grid.Column="0" Padding="12,12,14,12">
-        <StackPanel>
+      <ScrollViewer Grid.Column="0" IsVisible="{Binding IsSimulation}">
+        <StackPanel Margin="12,12,14,12">
 
           <Border Classes="section">
             <StackPanel>
@@ -222,13 +228,252 @@
         </StackPanel>
       </ScrollViewer>
 
+      <!-- Panel izquierdo de la verificación: el espectro y sus datos experimentales -->
+      <ScrollViewer Grid.Column="0" IsVisible="{Binding IsVerification}">
+        <StackPanel Margin="12,12,14,12" DataContext="{Binding Verification}" x:DataType="vm:VerificationViewModel">
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Espectro experimental" />
+              <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <TextBlock Classes="help" Text="{Binding FileInfo}" />
+              <Button Content="📂  Cargar espectro…" Click="OnLoadExperimental" Margin="0,8,0,0"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Dos columnas (velocidad y cuentas) o una (cuentas por canal); las líneas que no son números se ignoran" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section" IsVisible="{Binding HasFile}">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Datos experimentales" />
+              <TextBlock Classes="label" Text="Isótopo resonante" Margin="0,0,0,2" />
+              <ComboBox ItemsSource="{Binding Isotopes}" SelectedItem="{Binding Isotope}" />
+
+              <StackPanel IsVisible="{Binding PerChannel}">
+                <TextBlock Classes="label" Text="Calibración de velocidad" />
+                <ComboBox ItemsSource="{Binding CalibrationOptions}" SelectedIndex="{Binding CalibrationIndex}" />
+                <Grid ColumnDefinitions="*,6,Auto" Margin="0,6,0,0" IsVisible="{Binding IsAlphaFe}">
+                  <TextBlock Text="{Binding AlphaFeName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding AlphaFeFile}" />
+                  <Button Grid.Column="2" Content="Elegir…" Click="OnChooseAlphaFe"
+                          ToolTip.Tip="Espectro de una lámina de α-Fe por canal, medido con el mismo transductor" />
+                </Grid>
+                <Grid ColumnDefinitions="*,6,Auto" Margin="0,6,0,0" IsVisible="{Binding IsRecoil}">
+                  <TextBlock Text="{Binding RecoilName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding RecoilFile}" />
+                  <Button Grid.Column="2" Content="Elegir…" Click="OnChooseRecoil"
+                          ToolTip.Tip="Archivo .cal de Recoil (solo su parte lineal)" />
+                </Grid>
+                <StackPanel IsVisible="{Binding IsVmax}">
+                  <TextBlock Classes="label" Text="Velocidad máxima (mm/s)" />
+                  <NumericUpDown Value="{Binding Vmax}" Minimum="0.01" Maximum="200" Increment="0.1"
+                                 FormatString="0.###" ShowButtonSpinner="False" />
+                  <TextBlock Classes="label" Text="Plegado (canal del pico)" />
+                  <Grid ColumnDefinitions="*,8,Auto">
+                    <NumericUpDown Value="{Binding Peak}" Minimum="0" Maximum="100000" Increment="0.5"
+                                   FormatString="0.#" ShowButtonSpinner="False" IsEnabled="{Binding !PeakFree}" />
+                    <CheckBox Grid.Column="2" Content="libre" IsChecked="{Binding PeakFree}"
+                              ToolTip.Tip="Busca el canal de plegado por simetría" />
+                  </Grid>
+                </StackPanel>
+              </StackPanel>
+
+              <StackPanel IsVisible="{Binding ShowScale}">
+                <TextBlock Classes="label" Text="Escala de velocidad" />
+                <ComboBox ItemsSource="{Binding ScaleOptions}" SelectedIndex="{Binding ScaleIndex}"
+                          ToolTip.Tip="Si no es exacta, la escala se ajusta con la biblioteca en cada candidato" />
+              </StackPanel>
+
+              <StackPanel IsVisible="{Binding ShowReference}">
+                <TextBlock Classes="label" Text="Referencia del IS" />
+                <ComboBox ItemsSource="{Binding ReferenceOptions}" SelectedIndex="{Binding ReferenceIndex}" />
+                <Grid ColumnDefinitions="*,8,Auto" Margin="0,6,0,0">
+                  <NumericUpDown Value="{Binding ReferenceValue}" Minimum="-10" Maximum="10" Increment="0.001"
+                                 FormatString="0.000" ShowButtonSpinner="False" IsEnabled="{Binding IsOtherReference}" />
+                  <CheckBox Grid.Column="2" Content="libre" IsChecked="{Binding ReferenceFree}"
+                            ToolTip.Tip="Busca el desplazamiento común de todos los IS que mejor encaja con la biblioteca" />
+                </Grid>
+                <TextBlock Classes="help" Text="{Binding ReferenceNote}" />
+              </StackPanel>
+              <TextBlock Classes="help" Text="{Binding ReferenceUsed}" />
+
+              <TextBlock Classes="label" Text="Fórmula química o elementos" />
+              <TextBox Text="{Binding Formula}" Watermark="p. ej. Fe2O3 (opcional)"
+                       ToolTip.Tip="Descarta los materiales de la biblioteca con elementos que no estén en la muestra" />
+
+              <Button Content="{Binding AnalyzeLabel}" Command="{Binding AnalyzeCommand}" IsEnabled="{Binding !IsBusy}"
+                      Margin="0,12,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      Background="{StaticResource AccentRed}" Foreground="White"
+                      ToolTip.Tip="Calibra el espectro, lo descompone en singletes, dobletes y sextetes y los compara con las huellas de la biblioteca" />
+              <TextBlock Classes="help" Text="{Binding BusyText}" IsVisible="{Binding IsBusy}" />
+              <TextBlock Classes="help" Text="{Binding Message}" Foreground="#FF8A80" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section" IsVisible="{Binding HasAnalysis}">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="header" Text="Modelo completo" Margin="0,0,0,2" />
+              <Button Content="Refinar el candidato" Command="{Binding RefineCommand}" IsEnabled="{Binding CanRefine}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="{Binding RefineTip}" />
+              <Button Content="Comparar candidatos" Command="{Binding CompareCommand}" IsEnabled="{Binding CanCompare}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Refina los 3 candidatos más probables y los ordena por el ajuste completo" />
+              <Button Content="Añadir a la biblioteca…" Click="OnAddToLibrary" IsEnabled="{Binding CanAddToLibrary}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="{Binding AddTip}" />
+              <TextBlock Classes="help" Margin="0"
+                         Text="Refinar: una capa por material (saturación, f, textura) con escala y fondo libres. Da la fracción del elemento resonante en cada fase." />
+            </StackPanel>
+          </Border>
+
+        </StackPanel>
+      </ScrollViewer>
+
       <GridSplitter Grid.Column="1" Background="#0E0E12" ResizeDirection="Columns" />
 
       <!-- Panel derecho: el espectro o la vista 3D -->
-      <Grid Grid.Column="2">
+      <Grid Grid.Column="2" IsVisible="{Binding IsSimulation}">
         <ctl:SpectrumView x:Name="Spectrum" ClipToBounds="True" IsVisible="{Binding IsSpectrumLayer}"
                           Title="Espectro de transmisión" XLabel="Velocidad (mm/s)" YLabel="Intensidad transmitida" />
         <ctl:Moss3DView x:Name="View3D" ClipToBounds="True" IsVisible="{Binding Is3DLayer}" />
+      </Grid>
+
+      <!-- Panel derecho de la verificación: ajuste arriba, veredicto y tablas abajo -->
+      <Grid Grid.Column="2" RowDefinitions="3*,4,2*" IsVisible="{Binding IsVerification}">
+        <ctl:SpectrumView x:Name="VerifyPlot" ClipToBounds="True"
+                          EmptyMessage="Cargue un espectro: Archivo → Cargar espectro experimental… (Ctrl+O)" />
+        <GridSplitter Grid.Row="1" Background="#0E0E12" ResizeDirection="Rows" />
+        <ScrollViewer Grid.Row="2" Background="{StaticResource PanelBg}">
+          <StackPanel Margin="16,10,16,12" DataContext="{Binding Verification}" x:DataType="vm:VerificationViewModel" Spacing="6">
+            <TextBlock Text="Pulse «Calibrar» para descomponer el espectro y buscarlo en la biblioteca."
+                       Classes="help" IsVisible="{Binding !HasAnalysis}" />
+            <TextBlock Text="{Binding Verdict}" Foreground="{Binding VerdictColor}" FontWeight="SemiBold" FontSize="14"
+                       TextWrapping="Wrap" />
+            <TextBlock Classes="help" Text="{Binding Detail}" Margin="0" />
+            <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasAlternatives}">
+              <TextBlock Text="Descomposición:" VerticalAlignment="Center" FontSize="12" />
+              <ComboBox ItemsSource="{Binding Models}" SelectedIndex="{Binding ModelIndex}" MinWidth="260"
+                        ToolTip.Tip="Descomposiciones que los datos no permiten distinguir (diferencia de BIC &lt; 10)" />
+            </StackPanel>
+
+            <StackPanel IsVisible="{Binding HasAnalysis}" Spacing="2">
+              <TextBlock Classes="header" Text="{Binding CandidatesTitle}" Margin="0,6,0,2" />
+              <Grid ColumnDefinitions="28,*,64,40,130,130,76,80" Margin="12,0,12,0" IsVisible="{Binding HasCandidates}">
+                <TextBlock Classes="th" Text="#" />
+                <TextBlock Grid.Column="1" Classes="th" Text="Materiales" />
+                <TextBlock Grid.Column="2" Classes="th" Text="Prob." />
+                <TextBlock Grid.Column="3" Classes="th" Text="g.l." />
+                <TextBlock Grid.Column="4" Classes="th" Text="Escala k" />
+                <TextBlock Grid.Column="5" Classes="th" Text="Referencia δ" />
+                <TextBlock Grid.Column="6" Classes="th" Text="T (K)" />
+                <TextBlock Grid.Column="7" Classes="th" Text="Confianza" />
+              </Grid>
+              <ListBox ItemsSource="{Binding Candidates}" SelectedIndex="{Binding CandidateIndex}" Background="Transparent"
+                       IsVisible="{Binding HasCandidates}">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:CandidateRow">
+                    <Grid ColumnDefinitions="28,*,64,40,130,130,76,80">
+                      <TextBlock Classes="td" Text="{Binding Number}" />
+                      <TextBlock Grid.Column="1" Classes="td" Text="{Binding Materials}" />
+                      <TextBlock Grid.Column="2" Classes="td" Text="{Binding Probability}" />
+                      <TextBlock Grid.Column="3" Classes="td" Text="{Binding Dof}" />
+                      <TextBlock Grid.Column="4" Classes="td" Text="{Binding Scale}" />
+                      <TextBlock Grid.Column="5" Classes="td" Text="{Binding Reference}" />
+                      <TextBlock Grid.Column="6" Classes="td" Text="{Binding Temperature}" />
+                      <TextBlock Grid.Column="7" Classes="td" Text="{Binding Confidence}" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+
+              <TextBlock Classes="header" Text="Componentes" Margin="0,8,0,2" />
+              <Grid ColumnDefinitions="18,130,120,120,110,120,90,*,54" Margin="12,0,12,0">
+                <TextBlock Grid.Column="1" Classes="th" Text="Tipo" />
+                <TextBlock Grid.Column="2" Classes="th" Text="IS (mm/s)" />
+                <TextBlock Grid.Column="3" Classes="th" Text="QS / 2ε (mm/s)" />
+                <TextBlock Grid.Column="4" Classes="th" Text="B (T)" />
+                <TextBlock Grid.Column="5" Classes="th" Text="Γ (mm/s)" />
+                <TextBlock Grid.Column="6" Classes="th" Text="Área (%)" />
+                <TextBlock Grid.Column="7" Classes="th" Text="Material" />
+                <TextBlock Grid.Column="8" Classes="th" Text="Prob." />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding Components}" Margin="12,0,12,0">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ComponentRow">
+                    <Grid ColumnDefinitions="18,130,120,120,110,120,90,*,54" Margin="0,3">
+                      <Border Width="10" Height="10" CornerRadius="5" Background="{Binding Color}" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Classes="td" Text="{Binding Type}" />
+                      <TextBlock Grid.Column="2" Classes="td" Text="{Binding Isomer}" />
+                      <TextBlock Grid.Column="3" Classes="td" Text="{Binding Quadrupole}" />
+                      <TextBlock Grid.Column="4" Classes="td" Text="{Binding Field}" />
+                      <TextBlock Grid.Column="5" Classes="td" Text="{Binding Width}" />
+                      <TextBlock Grid.Column="6" Classes="td" Text="{Binding Area}" />
+                      <TextBlock Grid.Column="7" Classes="td" Text="{Binding Material}" />
+                      <TextBlock Grid.Column="8" Classes="td" Text="{Binding Probability}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <!-- Comparación y refinamiento con el modelo completo -->
+            <StackPanel IsVisible="{Binding HasComparison}" Spacing="2">
+              <TextBlock Classes="header" Text="Comparación con el modelo completo" Margin="0,10,0,2" />
+              <Grid ColumnDefinitions="28,*,90,110,90,90,80" Margin="12,0,12,0">
+                <TextBlock Classes="th" Text="#" />
+                <TextBlock Grid.Column="1" Classes="th" Text="Materiales" />
+                <TextBlock Grid.Column="2" Classes="th" Text="Prob. relativa" />
+                <TextBlock Grid.Column="3" Classes="th" Text="ΔBIC" />
+                <TextBlock Grid.Column="4" Classes="th" Text="χ² reducido" />
+                <TextBlock Grid.Column="5" Classes="th" Text="χ² huellas" />
+                <TextBlock Grid.Column="6" Classes="th" Text="Explica" />
+              </Grid>
+              <ListBox ItemsSource="{Binding Comparisons}" SelectedIndex="{Binding ComparisonIndex}" Background="Transparent">
+                <ListBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ComparisonRow">
+                    <Grid ColumnDefinitions="28,*,90,110,90,90,80">
+                      <TextBlock Classes="td" Text="{Binding Number}" />
+                      <TextBlock Grid.Column="1" Classes="td" Text="{Binding Materials}" />
+                      <TextBlock Grid.Column="2" Classes="td" Text="{Binding Probability}" />
+                      <TextBlock Grid.Column="3" Classes="td" Text="{Binding BicDelta}" />
+                      <TextBlock Grid.Column="4" Classes="td" Text="{Binding Chi2Reduced}" />
+                      <TextBlock Grid.Column="5" Classes="td" Text="{Binding Chi2Fingerprint}" />
+                      <TextBlock Grid.Column="6" Classes="td" Text="{Binding Explained}" />
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <TextBlock Classes="help" Text="{Binding ComparisonNote}" />
+            </StackPanel>
+
+            <StackPanel IsVisible="{Binding HasRefinement}" Spacing="2">
+              <TextBlock Classes="header" Text="Refinamiento con el modelo completo" Margin="0,10,0,2" />
+              <TextBlock Text="{Binding RefinementSummary}" FontSize="12" TextWrapping="Wrap" />
+              <Grid ColumnDefinitions="18,140,100,150,150,60,*" Margin="12,6,12,0">
+                <TextBlock Grid.Column="1" Classes="th" Text="Fase" />
+                <TextBlock Grid.Column="2" Classes="th" Text="Material" />
+                <TextBlock Grid.Column="3" Classes="th" Text="Fracción" />
+                <TextBlock Grid.Column="4" Classes="th" Text="Espesor" />
+                <TextBlock Grid.Column="5" Classes="th" Text="f" />
+                <TextBlock Grid.Column="6" Classes="th" Text="Sitios refinados" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding Phases}" Margin="12,0,12,0">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PhaseRow">
+                    <Grid ColumnDefinitions="18,140,100,150,150,60,*" Margin="0,3">
+                      <Border Width="10" Height="10" CornerRadius="5" Background="{Binding Color}" VerticalAlignment="Top" Margin="0,4,0,0" />
+                      <TextBlock Grid.Column="1" Classes="td" Text="{Binding Name}" />
+                      <TextBlock Grid.Column="2" Classes="td" Text="{Binding MossMaterial}" />
+                      <TextBlock Grid.Column="3" Classes="td" Text="{Binding Fraction}" />
+                      <TextBlock Grid.Column="4" Classes="td" Text="{Binding Thickness}" />
+                      <TextBlock Grid.Column="5" Classes="td" Text="{Binding Lamb}" />
+                      <TextBlock Grid.Column="6" Classes="td" Text="{Binding Sites}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
       </Grid>
     </Grid>
   </DockPanel>

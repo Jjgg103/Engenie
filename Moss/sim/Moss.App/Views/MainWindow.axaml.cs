@@ -17,18 +17,26 @@ public partial class MainWindow : Window
         Spectrum.Rendered += ms => _vm?.ReportRenderTime(ms);
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.F5), Command = new Relay(() => _vm?.GenerateCommand.Execute(null)) });
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.S, KeyModifiers.Control), Command = new Relay(() => OnSave(null, null!)) });
+        KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.O, KeyModifiers.Control), Command = new Relay(() => OnLoadExperimental(null, null!)) });
     }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        if (_vm != null) { _vm.PlotChanged -= UpdatePlot; _vm.PropertyChanged -= OnVmChanged; }
+        if (_vm != null)
+        {
+            _vm.PlotChanged -= UpdatePlot;
+            _vm.PropertyChanged -= OnVmChanged;
+            _vm.Verification.PlotChanged -= UpdateVerifyPlot;
+        }
         _vm = DataContext as MainViewModel;
         if (_vm == null) return;
         _vm.PlotChanged += UpdatePlot;
         _vm.PropertyChanged += OnVmChanged;
         View3D.Layer = _vm.Moss3DLayer;
+        _vm.Verification.PlotChanged += UpdateVerifyPlot;
         UpdatePlot();
+        UpdateVerifyPlot();
     }
 
     private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
@@ -49,6 +57,147 @@ public partial class MainWindow : Window
         Spectrum.FixedX = range;
         if (!_vm.LockY) Spectrum.FixedY = null;
         Spectrum.Series = series;   // InvalidateVisual: Avalonia dibuja en el siguiente cuadro
+    }
+
+    private void UpdateVerifyPlot()
+    {
+        if (_vm == null) return;
+        var (series, title, xLabel, yLabel) = _vm.Verification.CurrentPlot();
+        VerifyPlot.Title = title;
+        VerifyPlot.XLabel = xLabel;
+        VerifyPlot.YLabel = yLabel;
+        VerifyPlot.Series = series;
+    }
+
+    // ───── Verificación ─────
+    private static readonly FilePickerFileType SpectrumFiles =
+        new("Espectros") { Patterns = Simulation.SpectrumFile.Extensions.Select(x => "*." + x).ToArray() };
+    private static readonly FilePickerFileType AllFiles = new("Todos los archivos") { Patterns = new[] { "*" } };
+    private IStorageFolder? _lastFolder;
+
+    private async Task<string?> PickFile(string title, params FilePickerFileType[] types)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = title, AllowMultiple = false, FileTypeFilter = types, SuggestedStartLocation = _lastFolder,
+        });
+        if (files.Count == 0) return null;
+        _lastFolder = await files[0].GetParentAsync() ?? _lastFolder;
+        return files[0].TryGetLocalPath();
+    }
+
+    private async void OnLoadExperimental(object? sender, RoutedEventArgs e)
+    {
+        if (_vm == null) return;
+        string? path = await PickFile("Cargar espectro experimental", SpectrumFiles, AllFiles);
+        if (path == null) return;
+        try
+        {
+            _vm.Verification.Load(path);
+            _vm.WorkspaceIndex = 1;
+        }
+        catch (Exception ex)
+        {
+            await Message("Cargar espectro", $"No se pudo cargar «{Path.GetFileName(path)}»:\n{ex.Message}");
+        }
+    }
+
+    private async void OnChooseAlphaFe(object? sender, RoutedEventArgs e)
+    {
+        string? path = await PickFile("Espectro de α-Fe (por canal)", SpectrumFiles, AllFiles);
+        if (path != null && _vm != null) _vm.Verification.AlphaFeFile = path;
+    }
+
+    private async void OnChooseRecoil(object? sender, RoutedEventArgs e)
+    {
+        string? path = await PickFile("Calibración de Recoil", new FilePickerFileType("Calibración de Recoil") { Patterns = new[] { "*.cal" } }, AllFiles);
+        if (path != null && _vm != null) _vm.Verification.RecoilFile = path;
+    }
+
+    /// <summary>«Añadir a la biblioteca»: nombre, fórmula y densidad del material nuevo.</summary>
+    private async void OnAddToLibrary(object? sender, RoutedEventArgs e)
+    {
+        var v = _vm?.Verification;
+        var pending = v?.PendingFingerprint();
+        if (v == null || pending == null) return;
+        var name = new TextBox { Text = pending.SuggestedName };
+        var formula = new TextBox { Text = pending.Formula, Watermark = "opcional, para descartarlo por elementos" };
+        var density = new TextBox { Watermark = "g/cm³, opcional, para refinarlo con el modelo completo" };
+        var error = new TextBlock { Foreground = Avalonia.Media.Brushes.Salmon, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var ok = new Button { Content = "Añadir", IsDefault = true };
+        var cancel = new Button { Content = "Cancelar", IsCancel = true };
+        var dialog = new Window
+        {
+            Title = "Añadir a la biblioteca", Width = 560, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Background,
+            Content = new StackPanel
+            {
+                Margin = new Avalonia.Thickness(18), Spacing = 6,
+                Children =
+                {
+                    new TextBlock { Text = $"{pending.Sites} sitio(s): {pending.Description}", TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+                    new TextBlock { Text = "Nombre del material nuevo", Margin = new Avalonia.Thickness(0, 8, 0, 0) }, name,
+                    new TextBlock { Text = "Fórmula química" }, formula,
+                    new TextBlock { Text = "Densidad" }, density,
+                    error,
+                    new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8,
+                                     HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Children = { cancel, ok } },
+                },
+            },
+        };
+        bool accepted = false;
+        double? dens = null;
+        cancel.Click += (_, _) => dialog.Close();
+        ok.Click += (_, _) =>
+        {
+            string n = name.Text?.Trim() ?? "", f = formula.Text?.Trim() ?? "";
+            if (n.Length == 0 || n.IndexOfAny("=;|#+".ToCharArray()) >= 0 || f.IndexOfAny("=;|#".ToCharArray()) >= 0)
+            {
+                error.Text = "El nombre no puede estar vacío ni contener = ; | # +, ni la fórmula = ; | #";
+                return;
+            }
+            dens = null;
+            if (!string.IsNullOrWhiteSpace(density.Text))
+            {
+                if (!double.TryParse(density.Text.Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                                     System.Globalization.CultureInfo.InvariantCulture, out var d) || !(d > 0))
+                {
+                    error.Text = "La densidad debe ser un número positivo (g/cm³).";
+                    return;
+                }
+                dens = d;
+            }
+            accepted = true;
+            dialog.Close();
+        };
+        await dialog.ShowDialog(this);
+        if (!accepted) return;
+        try
+        {
+            string line = await v.AddToLibrary(name.Text!.Trim(), formula.Text?.Trim() ?? "", dens);
+            await Message("Añadir a la biblioteca", $"Añadido a {VerificationViewModel.UserFingerprints}:\n{line}");
+        }
+        catch (Exception ex)
+        {
+            await Message("Añadir a la biblioteca", "No se pudo guardar: " + ex.Message);
+        }
+    }
+
+    private Task Message(string title, string text)
+    {
+        var close = new Button { Content = "Aceptar", IsDefault = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };
+        var w = new Window
+        {
+            Title = title, Width = 520, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Background,
+            Content = new StackPanel
+            {
+                Margin = new Avalonia.Thickness(18), Spacing = 12,
+                Children = { new TextBlock { Text = text, TextWrapping = Avalonia.Media.TextWrapping.Wrap }, close },
+            },
+        };
+        close.Click += (_, _) => w.Close();
+        return w.ShowDialog(this);
     }
 
     private async void OnSave(object? sender, RoutedEventArgs e)

@@ -89,12 +89,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _controller.Failed += msg => StatusText = "Error del motor: " + msg;
             LoadLibrary();
             StatusText = $"Motor Moss {MossEngine.Version} · datos en {_engine.DataDirectory}";
+            // Analizables: ⁵⁷Fe y los isótopos con transición 1/2 → 3/2 (como ¹¹⁹Sn)
+            var analyzable = new[] { "Fe57" }.Concat(_isotopeData.Where(kv => kv.Value.IsDipolar && kv.Key != "Fe57").Select(kv => kv.Key));
+            Verification = new VerificationViewModel(_engine, analyzable, msg => StatusText = msg);
         }
         catch (Exception ex)
         {
             StatusText = "No se pudo cargar el motor (libmossengine): " + ex.GetBaseException().Message;
         }
+        Verification ??= new VerificationViewModel(_engine, new[] { "Fe57" }, msg => StatusText = msg);
         Recalculate();
+    }
+
+    // ───── Espacio de trabajo: simulación o verificación de un espectro experimental ─────
+    public VerificationViewModel Verification { get; private set; } = null!;
+    public string[] Workspaces { get; } = { "Simulación", "Verificación" };
+    [ObservableProperty] private int _workspaceIndex;
+    public bool IsSimulation => WorkspaceIndex == 0;
+    public bool IsVerification => WorkspaceIndex == 1;
+
+    partial void OnWorkspaceIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsSimulation));
+        OnPropertyChanged(nameof(IsVerification));
     }
 
     // ───── Biblioteca ─────

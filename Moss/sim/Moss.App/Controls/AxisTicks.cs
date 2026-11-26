@@ -27,7 +27,8 @@ internal static class AxisTicks
     {
         if (v == 0) return "0";
         double a = Math.Abs(v);
-        if (a >= 1e5 || a < 1e-3) return v.ToString("0.##E+0", CultureInfo.InvariantCulture);
+        if (a >= 1e5 && a < 1e9) return v.ToString("0", CultureInfo.InvariantCulture);   // cuentas: sin exponente
+        if (a >= 1e9 || a < 1e-3) return v.ToString("0.##E+0", CultureInfo.InvariantCulture);
         if (a >= 100) return v.ToString("0", CultureInfo.InvariantCulture);
         if (a >= 10) return v.ToString("0.#", CultureInfo.InvariantCulture);
         if (a >= 1) return v.ToString("0.##", CultureInfo.InvariantCulture);

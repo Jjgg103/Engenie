@@ -191,9 +191,18 @@ Actualización en vivo (`--bench`, 12 núcleos, deslizador arrastrado a 120 camb
 espectros/s, limitados por el refresco de la pantalla; motor 6 ms (10 ms con QS σ), dibujo < 1 ms,
 latencia mediana del control a la pantalla 9–22 ms.
 
-Siguiente en la interfaz: verificación de espectros experimentales, editor de componentes,
-solapamiento de fases y los efectos experimentales de la ventana Interactive (ruido, no linealidad,
-deriva).
+- **Verificación** (pestaña «Verificación», o `MossSim espectro.txt [--alfa-fe calibración.txt]`):
+  port de la ventana «Espectro cargado» del original. Carga el espectro (una columna por canal o
+  velocidad y cuentas), pide los datos experimentales (isótopo, calibración con α-Fe, `.cal` de
+  Recoil o velocidad máxima con plegado, precisión de la escala, referencia del IS y fórmula) y
+  con «Calibrar» muestra la descomposición, el veredicto, los candidatos de la biblioteca y la
+  asignación de cada componente. «Refinar» y «Comparar» usan el modelo completo y dan la fracción
+  del elemento resonante en cada fase. «Añadir a la biblioteca» guarda los componentes sin
+  identificar en `~/.local/share/Moss/HuellasUsuario.txt` (mismo formato que
+  `data/fingerprints.txt`), que se usa en las verificaciones siguientes.
+
+Siguiente en la interfaz: editor de componentes (sesión del motor), solapamiento de fases y los
+efectos experimentales de la ventana Interactive (ruido, no linealidad, deriva).
 
 No hace falta para la interfaz, porque Interactive_Moss no lo usa: ensanchamiento gaussiano, textura,
 factor de la fuente distinto de 1 y filtrado temporal de Nexus.

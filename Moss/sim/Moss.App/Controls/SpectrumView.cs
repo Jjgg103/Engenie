@@ -7,7 +7,7 @@ using Avalonia.Media;
 namespace Moss.App.Controls;
 
 public sealed record PlotSeries(string Name, double[] X, double[] Y, Color Color,
-                                bool Dashed = false, double Thickness = 1.8, bool Bars = false);
+                                bool Dashed = false, double Thickness = 1.8, bool Bars = false, bool Points = false);
 
 /// <summary>
 /// Gráfica del espectro (la de PlotView de Bose): se dibuja directamente con el DrawingContext de
@@ -119,6 +119,13 @@ public sealed class SpectrumView : Control
         if (fixedY) { y0 = TY(FixedY!.Value.Min); y1 = TY(FixedY.Value.Max); }
         LastY = (y0, y1);
 
+        // Margen izquierdo según el ancho de las etiquetas del eje Y (cuentas de 7 cifras)
+        double labelW = 0;
+        foreach (var t in AxisTicks.Nice(y0, y1, Math.Max(2, (int)(area.Height / 55))))
+            labelW = Math.Max(labelW, AxisTicks.Text(LogY ? AxisTicks.Format(Math.Pow(10, t)) : AxisTicks.Format(t), 11, AxisFg).Width);
+        if (labelW + 36 > area.X)
+            area = new Rect(labelW + 36, area.Y, Math.Max(10, b.Width - labelW - 36 - right), area.Height);
+
         double SX(double x) => area.X + (TX(x) - x0) / (x1 - x0) * area.Width;
         double SY(double y) => area.Bottom - (TY(y) - y0) / (y1 - y0) * area.Height;
 
@@ -155,6 +162,18 @@ public sealed class SpectrumView : Control
                 var brush = new SolidColorBrush(s.Color);
                 var pen = new Pen(brush, s.Thickness, s.Dashed ? new DashStyle(new double[] { 5, 4 }, 0) : null,
                                   lineJoin: PenLineJoin.Round);
+                if (s.Points)
+                {
+                    // Datos medidos: un punto por canal
+                    double r = s.Thickness;
+                    for (int i = 0; i < n; i++)
+                    {
+                        double px = SX(s.X[i]), py = SY(s.Y[i]);
+                        if (!double.IsFinite(px) || !double.IsFinite(py)) continue;
+                        ctx.FillRectangle(brush, new Rect(px - r, py - r, 2 * r, 2 * r));
+                    }
+                    continue;
+                }
                 if (s.Bars)
                 {
                     double baseY = LogY ? area.Bottom : Math.Clamp(SY(0), area.Y, area.Bottom);
@@ -198,7 +217,10 @@ public sealed class SpectrumView : Control
             var pen = new Pen(new SolidColorBrush(s.Color), 2, s.Dashed ? new DashStyle(new double[] { 4, 3 }, 0) : null);
             ctx.FillRectangle(new SolidColorBrush(Color.FromArgb(0xB0, 0x10, 0x10, 0x14)),
                               new Rect(lx - 6, ly - 2, ft.Width + 38, ft.Height + 4));
-            ctx.DrawLine(pen, new Point(lx, ly + ft.Height / 2), new Point(lx + 20, ly + ft.Height / 2));
+            if (s.Points)
+                ctx.FillRectangle(new SolidColorBrush(s.Color), new Rect(lx + 7, ly + ft.Height / 2 - 3, 6, 6));
+            else
+                ctx.DrawLine(pen, new Point(lx, ly + ft.Height / 2), new Point(lx + 20, ly + ft.Height / 2));
             ctx.DrawText(ft, new Point(lx + 26, ly));
             ly += ft.Height + 6;
         }
