@@ -1,0 +1,84 @@
+# Moss — motor de espectroscopía Mössbauer
+
+Autor: Juan José García Gil. Desarrollado con la ayuda de Claude (Anthropic), asistente de
+inteligencia artificial, a través de Claude Code.
+
+Motor de cálculo de Interactive_Moss, independiente de Python y de Nexus, para la nueva interfaz en
+C#. Está escrito en C++17 (CMake, CLion) con física propia, y Nexus solo se usa como referencia para
+validarlo.
+
+| Carpeta | Contenido |
+|---------|-----------|
+| `engine/` | Motor C++ → `moss_cli` (JSON), `libmossengine.so` (API C, en preparación) y pruebas. Abrir en CLion. |
+| `data/` | Isótopos, materiales y secciones eficaces electrónicas (JSON). |
+| `reference/` | Scripts con Nexus: exportar los datos y generar los espectros de referencia. |
+| `docs/` | `protocolo.md`: el protocolo JSON de `moss_cli`. |
+
+## Compilar y probar
+
+```bash
+cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
+cmake --build Moss/engine/build -j
+./Moss/engine/build/moss_validation      # 51 comprobaciones, < 1 s
+echo '{"command":"spectrum","velocity":{"min":-10,"max":10,"channels":512},
+       "layers":[{"material":"Fe","thickness":3000,"sites":[{"magnetic_field":33,"isotropic":true}]}]}' \
+  | ./Moss/engine/build/moss_cli
+```
+
+## Física
+
+Dispersión nuclear hacia delante con polarización, para cualquier isótopo de la biblioteca:
+
+- **Hamiltoniano hiperfino** magnético + cuadrupolar de los dos estados, en el marco del haz
+  (σ, π, k), con el campo en esféricas y el EFG con η y ángulos de Euler ZYZ. Se diagonaliza
+  (Jacobi complejo) y las amplitudes de transición salen de los coeficientes de Clebsch–Gordan, en
+  la base de helicidades. Multipolaridades E1, M1, E2, M2 y la mezcla M1/E2, más el término de
+  interferencia β de las E1 (¹⁸¹Ta).
+- **Muestra gruesa**: cada capa tiene una matriz 2×2 de dispersión F(E). El campo transmitido es
+  T = ∏ exp(−F) y la intensidad de un haz no polarizado ½ Tr(T T†), multiplicada por la atenuación
+  electrónica e^(−μd).
+- **Polvo** (`isotropic`): promedio exacto de F sobre las orientaciones. Las **distribuciones**
+  gaussianas de cualquier parámetro son iguales a las de Nexus, y el **ensanchamiento** lorentziano
+  conserva el área.
+- **Fuente**: convolución con una lorentziana de anchura Γ, completa por defecto, en una rejilla
+  interna fina (paso ≤ Γ/6) que no depende de los canales pedidos. Para rejillas grandes se usa
+  una FFT.
+- **Barridos** del transductor: lineal, triangular, sinusoidal y cuadrado, con submuestras por
+  canal y plegado, como en Interactive_Moss.
+
+## Validación contra Nexus 2.0
+
+`reference/cases.json` tiene 29 espectros de Nexus:
+- ⁵⁷Fe: sextetes y dobletes, orientados y en polvo, EFG girado con η, varios sitios, distribuciones,
+  dos capas, enriquecido y f por sitio;
+- ¹¹⁹Sn, ¹⁵¹Eu, ¹⁶¹Dy (E1), ¹⁹³Ir y ¹⁴⁹Sm (M1/E2), ¹⁸¹Ta (E1 con β) y ¹²¹Sb.
+
+Con la fuente truncada como la de Nexus, todos coinciden en menos de 2·10⁻⁵ en intensidad (la
+mayoría ~10⁻⁶).
+
+Dos diferencias intencionadas con Nexus:
+
+1. **Fuente completa por defecto.** Nexus corta la lorentziana de la fuente en 10⁻³ de su máximo
+   (±16 Γ) y la renormaliza, y eso hace las líneas ~2 % más profundas de lo que corresponde.
+   `"source": {"truncation": 1e-3}` lo reproduce.
+2. **Rejilla propia.** Nexus convoluciona sobre las velocidades que se le piden: con 512 canales en
+   ±10 mm/s (paso 0,4 Γ) su resultado se aparta ~2·10⁻⁴ del convergido, y con 201 canales la
+   profundidad sale un 28 % mayor. Moss calcula siempre en su rejilla fina.
+
+## Datos
+
+`reference/export_data.py` exporta de Nexus los datos tabulados: constantes nucleares, densidades
+y composiciones, y factores atómicos del CXRO (Henke) o, por encima de 30 keV, Klein–Nishina +
+fotoefecto. Son datos, no código: el motor hace sus propios cálculos. Nexus no sabe calcular el
+Pd por encima de 30 keV (se cae), así que ahí se usa la media geométrica de Rh y Ag, marcada como
+`estimated` en `elements.json`.
+
+## Estado
+
+Hecho: modelo directo (espectros) y `moss_cli` con `version`, `list` y `spectrum`.
+
+Siguiente:
+1. Ajuste por mínimos cuadrados (Levenberg–Marquardt) con errores.
+2. Sesión del editor de componentes, con restricciones y los acoplamientos δ₁, ε₁ de Mod Simple.
+3. Verificación de espectros experimentales (calibración, descomposición, huellas).
+4. La biblioteca compartida con API C.

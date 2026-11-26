@@ -16,3 +16,6 @@
 *.toc
 *.out
 *.synctex.gz
+
+# Python
+__pycache__/

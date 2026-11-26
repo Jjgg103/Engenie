@@ -1,0 +1,1153 @@
+{
+ "_source": "Exportado de Nexus 2.0.0 con Moss/reference/export_data.py. Secciones electrónicas σ = 2λ·Im(b): factores atómicos del CXRO (Henke) hasta 30 keV; por encima, Klein–Nishina + fotoefecto tabulado.",
+ "data": {
+  "Ag": {
+   "composition": [
+    [
+     "Ag",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 10.49,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Al": {
+   "composition": [
+    [
+     "Al",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 2.7,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Al2O3": {
+   "composition": [
+    [
+     "Al",
+     2.0
+    ],
+    [
+     "O",
+     3.0
+    ]
+   ],
+   "density_g_cm3": 3.98,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "As": {
+   "composition": [
+    [
+     "As",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 5.727,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Au": {
+   "composition": [
+    [
+     "Au",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 19.3,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "B": {
+   "composition": [
+    [
+     "B",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 2.08,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "B4C": {
+   "composition": [
+    [
+     "B",
+     4.0
+    ],
+    [
+     "C",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 2.52,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "BN": {
+   "composition": [
+    [
+     "B",
+     1.0
+    ],
+    [
+     "N",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 2.1,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Be": {
+   "composition": [
+    [
+     "Be",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 1.85,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "C": {
+   "composition": [
+    [
+     "C",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 2.25,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Ca": {
+   "composition": [
+    [
+     "Ca",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 1.55,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Cd": {
+   "composition": [
+    [
+     "Cd",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 8.65,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Co": {
+   "composition": [
+    [
+     "Co",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 8.9,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Cr": {
+   "composition": [
+    [
+     "Cr",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 7.19,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Cu": {
+   "composition": [
+    [
+     "Cu",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 8.96,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Dy": {
+   "composition": [
+    [
+     "Dy",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 8.6,
+   "isotope": "Dy161",
+   "abundance": 0.18889,
+   "lamb_moessbauer": 0.2605
+  },
+  "Eu": {
+   "composition": [
+    [
+     "Eu",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 5.245,
+   "isotope": "Eu151",
+   "abundance": 0.47816,
+   "lamb_moessbauer": 0.087
+  },
+  "Fe": {
+   "composition": [
+    [
+     "Fe",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 7.874,
+   "isotope": "Fe57",
+   "abundance": 0.02119,
+   "lamb_moessbauer": 0.796
+  },
+  "Fe2O3": {
+   "composition": [
+    [
+     "Fe",
+     2.0
+    ],
+    [
+     "O",
+     3.0
+    ]
+   ],
+   "density_g_cm3": 5.25,
+   "isotope": "Fe57",
+   "abundance": 0.02,
+   "lamb_moessbauer": 0.793
+  },
+  "Fe2O3_enriched": {
+   "composition": [
+    [
+     "Fe",
+     2.0
+    ],
+    [
+     "O",
+     3.0
+    ]
+   ],
+   "density_g_cm3": 5.25,
+   "isotope": "Fe57",
+   "abundance": 0.95,
+   "lamb_moessbauer": 0.793
+  },
+  "Fe3O4": {
+   "composition": [
+    [
+     "Fe",
+     3.0
+    ],
+    [
+     "O",
+     4.0
+    ]
+   ],
+   "density_g_cm3": 5.0,
+   "isotope": "Fe57",
+   "abundance": 0.02,
+   "lamb_moessbauer": 0.796
+  },
+  "Fe3O4_enriched": {
+   "composition": [
+    [
+     "Fe",
+     3.0
+    ],
+    [
+     "O",
+     4.0
+    ]
+   ],
+   "density_g_cm3": 5.0,
+   "isotope": "Fe57",
+   "abundance": 0.95,
+   "lamb_moessbauer": 0.796
+  },
+  "Fe_enriched": {
+   "composition": [
+    [
+     "Fe",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 7.874,
+   "isotope": "Fe57",
+   "abundance": 0.95,
+   "lamb_moessbauer": 0.796
+  },
+  "Ga": {
+   "composition": [
+    [
+     "Ga",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 5.91,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Ge": {
+   "composition": [
+    [
+     "Ge",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 5.323,
+   "isotope": "Ge73_68keV",
+   "abundance": 0.0776,
+   "lamb_moessbauer": 0.8416
+  },
+  "I": {
+   "composition": [
+    [
+     "I",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 4.933,
+   "isotope": "I127",
+   "abundance": 1.0,
+   "lamb_moessbauer": 0.0
+  },
+  "In": {
+   "composition": [
+    [
+     "In",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 7.31,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Ir": {
+   "composition": [
+    [
+     "Ir",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 22.56,
+   "isotope": "Ir193",
+   "abundance": 0.627,
+   "lamb_moessbauer": 0.038
+  },
+  "K": {
+   "composition": [
+    [
+     "K",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 0.89,
+   "isotope": "K40",
+   "abundance": 0.0001171,
+   "lamb_moessbauer": 0.0
+  },
+  "Li": {
+   "composition": [
+    [
+     "Li",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 0.534,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Mg": {
+   "composition": [
+    [
+     "Mg",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 1.738,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "MgO": {
+   "composition": [
+    [
+     "Mg",
+     1.0
+    ],
+    [
+     "O",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 3.6,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Mn": {
+   "composition": [
+    [
+     "Mn",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 7.21,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Mo": {
+   "composition": [
+    [
+     "Mo",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 10.28,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Na": {
+   "composition": [
+    [
+     "Na",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 0.968,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Nb": {
+   "composition": [
+    [
+     "Nb",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 8.57,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Ni": {
+   "composition": [
+    [
+     "Ni",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 8.908,
+   "isotope": "Ni61",
+   "abundance": 0.011399,
+   "lamb_moessbauer": 0.0007719
+  },
+  "Pd": {
+   "composition": [
+    [
+     "Pd",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 12.023,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Pt": {
+   "composition": [
+    [
+     "Pt",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 21.45,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Py": {
+   "composition": [
+    [
+     "Ni",
+     79.2
+    ],
+    [
+     "Fe",
+     20.8
+    ]
+   ],
+   "density_g_cm3": 8.7,
+   "isotope": "Fe57",
+   "abundance": 0.02,
+   "lamb_moessbauer": 0.796
+  },
+  "Py_enriched": {
+   "composition": [
+    [
+     "Ni",
+     79.2
+    ],
+    [
+     "Fe",
+     20.8
+    ]
+   ],
+   "density_g_cm3": 8.7,
+   "isotope": "Fe57",
+   "abundance": 0.95,
+   "lamb_moessbauer": 0.76
+  },
+  "Rb": {
+   "composition": [
+    [
+     "Rb",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 1.532,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Rh": {
+   "composition": [
+    [
+     "Rh",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 12.41,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Ru": {
+   "composition": [
+    [
+     "Ru",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 12.45,
+   "isotope": "Ru99",
+   "abundance": 0.1276,
+   "lamb_moessbauer": 0.033
+  },
+  "SS": {
+   "composition": [
+    [
+     "Fe",
+     54.52
+    ],
+    [
+     "Cr",
+     26.62
+    ],
+    [
+     "Ni",
+     18.86
+    ]
+   ],
+   "density_g_cm3": 7.8,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "SS_enriched": {
+   "composition": [
+    [
+     "Fe",
+     54.52
+    ],
+    [
+     "Cr",
+     26.62
+    ],
+    [
+     "Ni",
+     18.86
+    ]
+   ],
+   "density_g_cm3": 7.8,
+   "isotope": "Fe57",
+   "abundance": 0.95,
+   "lamb_moessbauer": 0.76
+  },
+  "Sb": {
+   "composition": [
+    [
+     "Sb",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 6.697,
+   "isotope": "Sb121",
+   "abundance": 0.5725,
+   "lamb_moessbauer": 0.057
+  },
+  "Sc": {
+   "composition": [
+    [
+     "Sc",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 2.985,
+   "isotope": "Sc45",
+   "abundance": 1.0,
+   "lamb_moessbauer": 0.837
+  },
+  "Si": {
+   "composition": [
+    [
+     "Si",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 2.336,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Si3N4": {
+   "composition": [
+    [
+     "Si",
+     3.0
+    ],
+    [
+     "N",
+     4.0
+    ]
+   ],
+   "density_g_cm3": 3.17,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "SiC": {
+   "composition": [
+    [
+     "Si",
+     1.0
+    ],
+    [
+     "C",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 3.16,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "SiO2": {
+   "composition": [
+    [
+     "Si",
+     1.0
+    ],
+    [
+     "O",
+     2.0
+    ]
+   ],
+   "density_g_cm3": 2.648,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Sm": {
+   "composition": [
+    [
+     "Sm",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 7.518,
+   "isotope": "Sm149",
+   "abundance": 0.1382,
+   "lamb_moessbauer": 0.327
+  },
+  "Sn": {
+   "composition": [
+    [
+     "Sn",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 6.99,
+   "isotope": "Sn119",
+   "abundance": 0.0859,
+   "lamb_moessbauer": 0.04
+  },
+  "SnO": {
+   "composition": [
+    [
+     "Sn",
+     1.0
+    ],
+    [
+     "O",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 6.45,
+   "isotope": "Sn119",
+   "abundance": 0.086,
+   "lamb_moessbauer": 0.27
+  },
+  "SnO2": {
+   "composition": [
+    [
+     "Sn",
+     1.0
+    ],
+    [
+     "O",
+     2.0
+    ]
+   ],
+   "density_g_cm3": 6.95,
+   "isotope": "Sn119",
+   "abundance": 0.086,
+   "lamb_moessbauer": 0.6289
+  },
+  "SnO2_enriched": {
+   "composition": [
+    [
+     "Sn",
+     1.0
+    ],
+    [
+     "O",
+     2.0
+    ]
+   ],
+   "density_g_cm3": 6.95,
+   "isotope": "Sn119",
+   "abundance": 0.97,
+   "lamb_moessbauer": 0.6289
+  },
+  "SnO_enriched": {
+   "composition": [
+    [
+     "Sn",
+     1.0
+    ],
+    [
+     "O",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 6.45,
+   "isotope": "Sn119",
+   "abundance": 0.97,
+   "lamb_moessbauer": 0.27
+  },
+  "Sn_enriched": {
+   "composition": [
+    [
+     "Sn",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 6.99,
+   "isotope": "Sn119",
+   "abundance": 0.97,
+   "lamb_moessbauer": 0.04
+  },
+  "Sr": {
+   "composition": [
+    [
+     "Sr",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 2.64,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Ta": {
+   "composition": [
+    [
+     "Ta",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 16.69,
+   "isotope": "Ta181",
+   "abundance": 0.99988,
+   "lamb_moessbauer": 0.966
+  },
+  "Ta2O5": {
+   "composition": [
+    [
+     "Ta",
+     2.0
+    ],
+    [
+     "O",
+     5.0
+    ]
+   ],
+   "density_g_cm3": 8.37,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Tc": {
+   "composition": [
+    [
+     "Tc",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 11.0,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Te": {
+   "composition": [
+    [
+     "Te",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 6.24,
+   "isotope": "Te125",
+   "abundance": 0.0699,
+   "lamb_moessbauer": 0.0081
+  },
+  "Ti": {
+   "composition": [
+    [
+     "Ti",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 4.506,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "V": {
+   "composition": [
+    [
+     "V",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 6.11,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "W": {
+   "composition": [
+    [
+     "W",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 19.3,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "WC": {
+   "composition": [
+    [
+     "W",
+     1.0
+    ],
+    [
+     "C",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 15.63,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "WO": {
+   "composition": [
+    [
+     "W",
+     1.0
+    ],
+    [
+     "O",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 7.16,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Y": {
+   "composition": [
+    [
+     "Y",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 4.472,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "Zn": {
+   "composition": [
+    [
+     "Zn",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 7.14,
+   "isotope": "Zn67",
+   "abundance": 0.0404,
+   "lamb_moessbauer": 5.15e-12
+  },
+  "Zr": {
+   "composition": [
+    [
+     "Zr",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 6.52,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "air": {
+   "composition": [
+    [
+     "N",
+     1.562
+    ],
+    [
+     "O",
+     0.42
+    ],
+    [
+     "C",
+     0.0003
+    ],
+    [
+     "Ar",
+     0.0094
+    ]
+   ],
+   "density_g_cm3": 0.0012041,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "hematite": {
+   "composition": [
+    [
+     "Fe",
+     2.0
+    ],
+    [
+     "O",
+     3.0
+    ]
+   ],
+   "density_g_cm3": 5.25,
+   "isotope": "Fe57",
+   "abundance": 0.02,
+   "lamb_moessbauer": 0.793
+  },
+  "hematite_enriched": {
+   "composition": [
+    [
+     "Fe",
+     2.0
+    ],
+    [
+     "O",
+     3.0
+    ]
+   ],
+   "density_g_cm3": 5.25,
+   "isotope": "Fe57",
+   "abundance": 0.95,
+   "lamb_moessbauer": 0.793
+  },
+  "magnetite": {
+   "composition": [
+    [
+     "Fe",
+     3.0
+    ],
+    [
+     "O",
+     4.0
+    ]
+   ],
+   "density_g_cm3": 5.0,
+   "isotope": "Fe57",
+   "abundance": 0.02,
+   "lamb_moessbauer": 0.796
+  },
+  "magnetite_enriched": {
+   "composition": [
+    [
+     "Fe",
+     3.0
+    ],
+    [
+     "O",
+     4.0
+    ]
+   ],
+   "density_g_cm3": 5.0,
+   "isotope": "Fe57",
+   "abundance": 0.95,
+   "lamb_moessbauer": 0.796
+  },
+  "permalloy": {
+   "composition": [
+    [
+     "Ni",
+     79.2
+    ],
+    [
+     "Fe",
+     20.8
+    ]
+   ],
+   "density_g_cm3": 8.7,
+   "isotope": "Fe57",
+   "abundance": 0.02,
+   "lamb_moessbauer": 0.796
+  },
+  "permalloy_enriched": {
+   "composition": [
+    [
+     "Ni",
+     79.2
+    ],
+    [
+     "Fe",
+     20.8
+    ]
+   ],
+   "density_g_cm3": 8.7,
+   "isotope": "Fe57",
+   "abundance": 0.95,
+   "lamb_moessbauer": 0.76
+  },
+  "sapphire": {
+   "composition": [
+    [
+     "Al",
+     2.0
+    ],
+    [
+     "O",
+     3.0
+    ]
+   ],
+   "density_g_cm3": 3.98,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "stainless_steel": {
+   "composition": [
+    [
+     "Fe",
+     54.52
+    ],
+    [
+     "Cr",
+     26.62
+    ],
+    [
+     "Ni",
+     18.86
+    ]
+   ],
+   "density_g_cm3": 7.8,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  },
+  "stainless_steel_enriched": {
+   "composition": [
+    [
+     "Fe",
+     54.52
+    ],
+    [
+     "Cr",
+     26.62
+    ],
+    [
+     "Ni",
+     18.86
+    ]
+   ],
+   "density_g_cm3": 7.8,
+   "isotope": "Fe57",
+   "abundance": 0.95,
+   "lamb_moessbauer": 0.76
+  },
+  "vacuum": {
+   "composition": [
+    [
+     "N",
+     1.0
+    ]
+   ],
+   "density_g_cm3": 1e-299,
+   "isotope": null,
+   "abundance": 0.0,
+   "lamb_moessbauer": 0.0
+  }
+ }
+}
