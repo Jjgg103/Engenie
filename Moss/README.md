@@ -10,7 +10,7 @@ validarlo.
 | Carpeta | Contenido |
 |---------|-----------|
 | `engine/` | Motor C++ → `moss_cli` (JSON), `libmossengine.so` (API C) y pruebas. Abrir en CLion. |
-| `sim/` | C#: `Moss.Interop` (binding de `libmossengine`) y `Moss.Interop.Check` (comprobación y ejemplo). Aquí irá la interfaz. Abrir `Moss.sln` en Rider. |
+| `sim/` | C#: `Moss.App` (la interfaz, Avalonia), `Moss.Interop` (binding de `libmossengine`) y `Moss.Interop.Check` (comprobación y ejemplo). Abrir `Moss.sln` en Rider. |
 | `data/` | Isótopos, materiales y secciones eficaces electrónicas (JSON); huellas de los materiales (`fingerprints.txt`) y temperaturas de Debye y orden magnético (`material_physics.json`) para el análisis. |
 | `reference/` | Scripts con Nexus: exportar los datos y generar los espectros de referencia; `make_analysis_references.py` resuelve con el Interactive_Moss original los casos del análisis. |
 | `docs/` | `protocolo.md` (protocolo JSON de `moss_cli`) e `informe_tecnico.pdf` (decisiones, física, proceso y validación). |
@@ -23,6 +23,7 @@ cmake --build Moss/engine/build -j
 ./Moss/engine/build/moss_validation      # 136 comprobaciones, 10-25 s (139 con MOSS_SPECTRA)
 ./Moss/engine/build/moss_capi_test       # la biblioteca compartida por su API C, con 8 hilos
 dotnet run --project Moss/sim/Moss.Interop.Check   # el binding de C# (compila el motor él solo)
+dotnet run --project Moss/sim/Moss.App -c Release  # la interfaz (--bench ARCHIVO: mide la actualización en vivo)
 echo '{"command":"spectrum","velocity":{"min":-10,"max":10,"channels":512},
        "layers":[{"material":"Fe","thickness":3000,"sites":[{"magnetic_field":33,"isotropic":true}]}]}' \
   | ./Moss/engine/build/moss_cli
@@ -172,8 +173,18 @@ Hecho:
 - la biblioteca compartida `libmossengine` con API C (las mismas órdenes en JSON) y su binding de
   C#, `sim/Moss.Interop`, comprobado con el recorrido completo de la interfaz.
 
-Siguiente: la interfaz en C# sobre `Moss.Interop`, con las ventanas de Interactive_Moss
-(simulación, verificación, editor de componentes).
+En curso: la interfaz en C# (`sim/Moss.App`, Avalonia 11), con la estructura de Bose: controles a
+la izquierda y espectro a la derecha. Hecha la simulación con los controles de Nexus (material,
+isótopo, muestra, velocidad y forma de onda, parámetros hiperfinos con QS σ) y la antigua ventana
+«Interactive» integrada: con «Actualización en vivo» el espectro sigue a los deslizadores. La vista
+«Mössbauer 3D» está reservada (`Layers/Moss3DLayer.cs`) para una versión posterior.
+
+Actualización en vivo (`--bench`, 12 núcleos, deslizador arrastrado a 120 cambios/s): ~56
+espectros/s, limitados por el refresco de la pantalla; motor 6 ms (10 ms con QS σ), dibujo < 1 ms,
+latencia mediana del control a la pantalla 9–22 ms.
+
+Siguiente en la interfaz: controles físicos (temperatura, campo externo, A2/A3), verificación de
+espectros experimentales, editor de componentes y solapamiento de fases.
 
 No hace falta para la interfaz, porque Interactive_Moss no lo usa: ensanchamiento gaussiano, textura,
 factor de la fuente distinto de 1 y filtrado temporal de Nexus.

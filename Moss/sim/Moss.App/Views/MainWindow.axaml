@@ -1,0 +1,178 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Moss.App.ViewModels"
+        xmlns:ctl="using:Moss.App.Controls"
+        xmlns:layers="using:Moss.App.Layers"
+        x:Class="Moss.App.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="Moss — Simulador de espectroscopía Mössbauer"
+        Width="1440" Height="900" MinWidth="1000" MinHeight="640"
+        Background="{StaticResource PanelBg}">
+
+  <Window.DataTemplates>
+    <!-- Un parámetro continuo: nombre, valor exacto y deslizador -->
+    <DataTemplate x:DataType="vm:ParameterItem">
+      <StackPanel Margin="0,6,0,0" ToolTip.Tip="{Binding Help}">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Classes="label" Text="{Binding Title}" Margin="0" VerticalAlignment="Center" />
+          <NumericUpDown Grid.Column="1" Width="96" Value="{Binding BoxValue}"
+                         Minimum="{Binding MinimumBox}" Maximum="{Binding MaximumBox}"
+                         Increment="{Binding StepBox}" FormatString="{Binding Format}"
+                         ShowButtonSpinner="False" />
+        </Grid>
+        <Slider Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Value}"
+                SmallChange="{Binding Step}" LargeChange="{Binding Step}" Margin="0,-8,0,-8" />
+      </StackPanel>
+    </DataTemplate>
+  </Window.DataTemplates>
+
+  <DockPanel>
+    <!-- Barra superior -->
+    <Border DockPanel.Dock="Top" Background="#121216">
+      <Menu Background="#121216">
+        <MenuItem Header="_Archivo">
+          <MenuItem Header="Generar espectro" Command="{Binding GenerateCommand}" InputGesture="F5" />
+          <MenuItem Header="Guardar espectro…" Click="OnSave" InputGesture="Ctrl+S" />
+          <Separator />
+          <MenuItem Header="Salir" Click="OnExit" />
+        </MenuItem>
+        <MenuItem Header="_Vista">
+          <MenuItem Header="Espectro" Click="OnViewSpectrum" />
+          <MenuItem Header="Mössbauer 3D (en desarrollo)" Click="OnView3D" />
+        </MenuItem>
+        <MenuItem Header="A_yuda">
+          <MenuItem Header="Acerca de Moss" Click="OnAbout" />
+        </MenuItem>
+      </Menu>
+    </Border>
+
+    <!-- Barra de estado -->
+    <Border DockPanel.Dock="Bottom" Background="#121216" Padding="10,4">
+      <TextBlock Text="{Binding StatusText}" FontSize="11" Foreground="{StaticResource SubtleFg}" />
+    </Border>
+
+    <Grid ColumnDefinitions="360,4,*">
+      <!-- Panel izquierdo: controles -->
+      <ScrollViewer Grid.Column="0" Padding="12,12,14,12">
+        <StackPanel>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Ejecución" />
+              <CheckBox Content="Actualización en vivo" IsChecked="{Binding LiveUpdate}"
+                        ToolTip.Tip="Recalcula el espectro con cada cambio de un control (la antigua ventana Interactive)" />
+              <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0">
+                <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Content="▶  Generar espectro" Command="{Binding GenerateCommand}"
+                        Background="{StaticResource AccentRed}" Foreground="White" />
+                <Button Grid.Column="2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        Content="⟲  Restablecer" Command="{Binding ResetHyperfineCommand}"
+                        ToolTip.Tip="Vuelve a los valores iniciales de los parámetros hiperfinos" />
+              </Grid>
+              <TextBlock Classes="help"
+                         Text="En vivo, el espectro sigue a los deslizadores: si el motor está ocupado, solo se calcula el último valor." />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Muestra" />
+              <TextBlock Classes="label" Text="Material" />
+              <ComboBox ItemsSource="{Binding Materials}" SelectedItem="{Binding SelectedMaterial}" />
+              <TextBlock Classes="label" Text="Isótopo" />
+              <ComboBox ItemsSource="{Binding Isotopes}" SelectedItem="{Binding SelectedIsotope}" />
+              <TextBlock Classes="help" Text="{Binding MaterialInfo}" />
+              <ItemsControl ItemsSource="{Binding SampleParameters}" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Velocidad" />
+              <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto">
+                <TextBlock Grid.Column="0" Classes="label" Text="Mínima (mm/s)" />
+                <TextBlock Grid.Column="2" Classes="label" Text="Máxima (mm/s)" />
+                <NumericUpDown Grid.Row="1" Grid.Column="0" Value="{Binding VelocityMin}" Minimum="-100" Maximum="100"
+                               Increment="0.5" FormatString="0.##" ShowButtonSpinner="False" />
+                <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding VelocityMax}" Minimum="-100" Maximum="100"
+                               Increment="0.5" FormatString="0.##" ShowButtonSpinner="False" />
+              </Grid>
+              <TextBlock Classes="label" Text="Canales" />
+              <ComboBox ItemsSource="{Binding ChannelOptions}" SelectedIndex="{Binding ChannelIndex}" />
+              <TextBlock Classes="label" Text="Forma de onda del transductor" />
+              <ComboBox ItemsSource="{Binding WaveformOptions}" SelectedIndex="{Binding WaveformIndex}" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Parámetros hiperfinos" />
+              <CheckBox Content="Isotrópico (polvo)" IsChecked="{Binding Isotropic}"
+                        ToolTip.Tip="Orientaciones al azar en 3D; el campo y el EFG quedan fijos entre sí" />
+              <ItemsControl ItemsSource="{Binding HyperfineParameters}" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Visualización" />
+              <TextBlock Classes="label" Text="Vista" />
+              <ComboBox ItemsSource="{Binding Layers}" SelectedItem="{Binding SelectedLayer}">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="layers:IMossLayer">
+                    <TextBlock Text="{Binding Name}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <StackPanel IsVisible="{Binding IsSpectrumLayer}">
+                <StackPanel IsVisible="{Binding HasChannels}">
+                  <TextBlock Classes="label" Text="Eje X" />
+                  <ComboBox ItemsSource="{Binding ViewOptions}" SelectedIndex="{Binding ViewIndex}" />
+                </StackPanel>
+                <CheckBox Content="Normalizar a 1 fuera de resonancia" IsChecked="{Binding Normalize}" Margin="0,6,0,0"
+                          ToolTip.Tip="Divide por e^(−μd): quita la atenuación electrónica de la muestra" />
+                <CheckBox Content="Fijar escala Y" IsChecked="{Binding LockY}"
+                          ToolTip.Tip="Congela el eje Y actual para comparar mientras se mueven los controles" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <!-- Reservado para Mössbauer 3D: sus controles irán aquí (ver Layers/Moss3DLayer.cs) -->
+          <Border Classes="section" IsVisible="{Binding Is3DLayer}">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Mössbauer 3D" />
+              <TextBlock Classes="help" Margin="0"
+                         Text="En desarrollo. Esta sección tendrá los controles de la vista 3D; mientras tanto la vista recibe cada modelo calculado." />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Información" />
+              <ItemsControl ItemsSource="{Binding Readouts}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ReadoutItem">
+                    <Grid ColumnDefinitions="*,Auto" Margin="0,2">
+                      <TextBlock Text="{Binding Name}" FontSize="12" Foreground="{StaticResource SubtleFg}" />
+                      <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="12" FontFamily="monospace" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Border>
+
+        </StackPanel>
+      </ScrollViewer>
+
+      <GridSplitter Grid.Column="1" Background="#0E0E12" ResizeDirection="Columns" />
+
+      <!-- Panel derecho: el espectro o la vista 3D -->
+      <Grid Grid.Column="2">
+        <ctl:SpectrumView x:Name="Spectrum" ClipToBounds="True" IsVisible="{Binding IsSpectrumLayer}"
+                          Title="Espectro de transmisión" XLabel="Velocidad (mm/s)" YLabel="Intensidad transmitida" />
+        <ctl:Moss3DView x:Name="View3D" ClipToBounds="True" IsVisible="{Binding Is3DLayer}" />
+      </Grid>
+    </Grid>
+  </DockPanel>
+</Window>
