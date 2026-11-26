@@ -12,7 +12,8 @@
   <Window.DataTemplates>
     <!-- Un parámetro continuo: nombre, valor exacto y deslizador -->
     <DataTemplate x:DataType="vm:ParameterItem">
-      <StackPanel Margin="0,6,0,0" ToolTip.Tip="{Binding Help}">
+      <StackPanel Margin="0,6,0,0" ToolTip.Tip="{Binding Help}"
+                  IsVisible="{Binding IsVisible}" IsEnabled="{Binding IsEnabled}">
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Classes="label" Text="{Binding Title}" Margin="0" VerticalAlignment="Center" />
           <NumericUpDown Grid.Column="1" Width="96" Value="{Binding BoxValue}"
@@ -59,7 +60,10 @@
           <Border Classes="section">
             <StackPanel>
               <TextBlock Classes="header" Text="Ejecución" />
-              <CheckBox Content="Actualización en vivo" IsChecked="{Binding LiveUpdate}"
+              <TextBlock Classes="label" Text="Modo de controles" Margin="0,0,0,2" />
+              <ComboBox ItemsSource="{Binding ControlModes}" SelectedIndex="{Binding ControlModeIndex}"
+                        ToolTip.Tip="Parámetros de Nexus en bruto, o controles físicos (temperatura, cristal, campo externo, transductor)" />
+              <CheckBox Content="Actualización en vivo" IsChecked="{Binding LiveUpdate}" Margin="0,6,0,0"
                         ToolTip.Tip="Recalcula el espectro con cada cambio de un control (la antigua ventana Interactive)" />
               <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0">
                 <Button Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
@@ -83,12 +87,55 @@
               <ComboBox ItemsSource="{Binding Isotopes}" SelectedItem="{Binding SelectedIsotope}" />
               <TextBlock Classes="help" Text="{Binding MaterialInfo}" />
               <ItemsControl ItemsSource="{Binding SampleParameters}" />
+              <TextBlock Classes="help" Text="{Binding SampleInfo}" />
+            </StackPanel>
+          </Border>
+
+          <!-- Controles físicos: temperatura, cristal y campo externo -->
+          <Border Classes="section" IsVisible="{Binding IsPhysical}">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Entorno y cristal" />
+              <ItemsControl ItemsSource="{Binding Physical.Environment}" />
+              <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" Margin="0,4,0,0">
+                <TextBlock Grid.Row="0" Grid.Column="0" Classes="label" Text="θ Debye (K)" />
+                <TextBlock Grid.Row="0" Grid.Column="2" Classes="label" Text="Spin S" />
+                <NumericUpDown Grid.Row="1" Grid.Column="0" Value="{Binding Physical.Debye}" Minimum="1" Maximum="5000"
+                               Increment="1" FormatString="0.#" ShowButtonSpinner="False"
+                               ToolTip.Tip="Temperatura de Debye del cristal" />
+                <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding Physical.SpinOptions}"
+                          SelectedIndex="{Binding Physical.SpinIndex}"
+                          ToolTip.Tip="Spin del ion magnético (0 = sin orden magnético)" />
+                <TextBlock Grid.Row="2" Grid.Column="0" Classes="label" Text="T orden (K)" />
+                <TextBlock Grid.Row="2" Grid.Column="2" Classes="label" Text="B hf a 0 K (T)" />
+                <NumericUpDown Grid.Row="3" Grid.Column="0" Value="{Binding Physical.OrderTemperature}" Minimum="0" Maximum="5000"
+                               Increment="1" FormatString="0.#" ShowButtonSpinner="False"
+                               ToolTip.Tip="Temperatura de Curie o de Néel" />
+                <NumericUpDown Grid.Row="3" Grid.Column="2" Value="{Binding Physical.Field0K}" Minimum="0" Maximum="200"
+                               Increment="0.1" FormatString="0.0#" ShowButtonSpinner="False"
+                               ToolTip.Tip="Campo hiperfino del material a 0 K" />
+                <TextBlock Grid.Row="4" Grid.Column="0" Classes="label" Text="Orden magnético" />
+                <ComboBox Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="3" ItemsSource="{Binding Physical.OrderOptions}"
+                          SelectedIndex="{Binding Physical.OrderIndex}" />
+              </Grid>
+              <TextBlock Classes="help" Text="{Binding Physical.ResultText}" FontFamily="monospace" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section" IsVisible="{Binding IsPhysical}">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Áreas de los picos" />
+              <CheckBox Content="Polvo (orientaciones al azar: 3:2:1)" IsChecked="{Binding Physical.PowderChecked}"
+                        IsEnabled="{Binding Physical.PowderEnabled}" ToolTip.Tip="{Binding Physical.PowderTip}" />
+              <ItemsControl ItemsSource="{Binding Physical.Ratios}" />
+              <TextBlock Classes="help" Text="{Binding Physical.AreasText}"
+                         ToolTip.Tip="Razones en el límite de muestra delgada; en una muestra gruesa la saturación las acerca a 1" />
             </StackPanel>
           </Border>
 
           <Border Classes="section">
             <StackPanel>
               <TextBlock Classes="header" Text="Velocidad" />
+              <StackPanel IsVisible="{Binding IsNexus}">
               <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto">
                 <TextBlock Grid.Column="0" Classes="label" Text="Mínima (mm/s)" />
                 <TextBlock Grid.Column="2" Classes="label" Text="Máxima (mm/s)" />
@@ -97,19 +144,29 @@
                 <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding VelocityMax}" Minimum="-100" Maximum="100"
                                Increment="0.5" FormatString="0.##" ShowButtonSpinner="False" />
               </Grid>
+              <TextBlock Classes="label" Text="Forma de onda" />
+              <ComboBox ItemsSource="{Binding WaveformOptions}" SelectedIndex="{Binding WaveformIndex}" />
+              </StackPanel>
+              <!-- Transductor (controles físicos): la velocidad máxima sale de la frecuencia y la amplitud -->
+              <StackPanel IsVisible="{Binding IsPhysical}">
+                <TextBlock Classes="label" Text="Forma de onda del transductor" />
+                <ComboBox ItemsSource="{Binding TransducerWaveforms}" SelectedIndex="{Binding TransducerIndex}" />
+                <ItemsControl ItemsSource="{Binding TransducerParameters}" />
+              </StackPanel>
               <TextBlock Classes="label" Text="Canales" />
               <ComboBox ItemsSource="{Binding ChannelOptions}" SelectedIndex="{Binding ChannelIndex}" />
-              <TextBlock Classes="label" Text="Forma de onda del transductor" />
-              <ComboBox ItemsSource="{Binding WaveformOptions}" SelectedIndex="{Binding WaveformIndex}" />
+              <TextBlock Classes="help" Text="{Binding VelocityInfo}" />
             </StackPanel>
           </Border>
 
           <Border Classes="section">
             <StackPanel>
               <TextBlock Classes="header" Text="Parámetros hiperfinos" />
-              <CheckBox Content="Isotrópico (polvo)" IsChecked="{Binding Isotropic}"
+              <CheckBox Content="Isotrópico (polvo)" IsChecked="{Binding Isotropic}" IsVisible="{Binding IsNexus}"
                         ToolTip.Tip="Orientaciones al azar en 3D; el campo y el EFG quedan fijos entre sí" />
               <ItemsControl ItemsSource="{Binding HyperfineParameters}" />
+              <TextBlock Classes="help" IsVisible="{Binding IsPhysical}"
+                         Text="Campo, f y orientación salen de los controles físicos; el isomer shift es el de 300 K (se le suma el Doppler de segundo orden)." />
             </StackPanel>
           </Border>
 

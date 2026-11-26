@@ -1,5 +1,5 @@
 {
- "_source": "Interactive_Moss: DebyeMateriales.txt (temperatura de Debye, K) y MagnetismoMateriales.txt (espín del ion magnético y temperatura de orden, K). Para pasar las huellas a otra temperatura.",
+ "_source": "Interactive_Moss: DebyeMateriales.txt (temperatura de Debye, K) y MagnetismoMateriales.txt (espín del ion magnético y temperatura de orden, K). Para pasar las huellas a otra temperatura. field_0K: campo hiperfino de saturación a 0 K (T) y type: F (ferro/ferrimagnético) o AF (antiferromagnético), de MagnetismoMateriales.txt, para los controles físicos de la interfaz.",
  "debye": {
   "Dy": 185.6,
   "Eu": 119.1,
@@ -39,63 +39,93 @@
  "magnetism": {
   "Fe": {
    "spin": 1.0,
-   "order": 1043.0
+   "order": 1043.0,
+   "field_0K": 33.9,
+   "type": "F"
   },
   "Fe_enriched": {
    "spin": 1.0,
-   "order": 1043.0
+   "order": 1043.0,
+   "field_0K": 33.9,
+   "type": "F"
   },
   "Fe2O3": {
    "spin": 2.5,
-   "order": 956.0
+   "order": 956.0,
+   "field_0K": 54.2,
+   "type": "AF"
   },
   "Fe2O3_enriched": {
    "spin": 2.5,
-   "order": 956.0
+   "order": 956.0,
+   "field_0K": 54.2,
+   "type": "AF"
   },
   "hematite": {
    "spin": 2.5,
-   "order": 956.0
+   "order": 956.0,
+   "field_0K": 54.2,
+   "type": "AF"
   },
   "hematite_enriched": {
    "spin": 2.5,
-   "order": 956.0
+   "order": 956.0,
+   "field_0K": 54.2,
+   "type": "AF"
   },
   "Fe3O4": {
    "spin": 2.5,
-   "order": 858.0
+   "order": 858.0,
+   "field_0K": 50.6,
+   "type": "F"
   },
   "Fe3O4_enriched": {
    "spin": 2.5,
-   "order": 858.0
+   "order": 858.0,
+   "field_0K": 50.6,
+   "type": "F"
   },
   "magnetite": {
    "spin": 2.5,
-   "order": 858.0
+   "order": 858.0,
+   "field_0K": 50.6,
+   "type": "F"
   },
   "magnetite_enriched": {
    "spin": 2.5,
-   "order": 858.0
+   "order": 858.0,
+   "field_0K": 50.6,
+   "type": "F"
   },
   "Py": {
    "spin": 1.0,
-   "order": 843.0
+   "order": 843.0,
+   "field_0K": 30.0,
+   "type": "F"
   },
   "Py_enriched": {
    "spin": 1.0,
-   "order": 843.0
+   "order": 843.0,
+   "field_0K": 30.0,
+   "type": "F"
   },
   "permalloy": {
    "spin": 1.0,
-   "order": 843.0
+   "order": 843.0,
+   "field_0K": 30.0,
+   "type": "F"
   },
   "permalloy_enriched": {
    "spin": 1.0,
-   "order": 843.0
+   "order": 843.0,
+   "field_0K": 30.0,
+   "type": "F"
   },
   "Ni": {
    "spin": 0.5,
-   "order": 627.0
+   "order": 627.0,
+   "field_0K": 7.5,
+   "type": "F"
   }
  }
 }

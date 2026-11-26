@@ -174,17 +174,26 @@ Hecho:
   C#, `sim/Moss.Interop`, comprobado con el recorrido completo de la interfaz.
 
 En curso: la interfaz en C# (`sim/Moss.App`, Avalonia 11), con la estructura de Bose: controles a
-la izquierda y espectro a la derecha. Hecha la simulación con los controles de Nexus (material,
-isótopo, muestra, velocidad y forma de onda, parámetros hiperfinos con QS σ) y la antigua ventana
-«Interactive» integrada: con «Actualización en vivo» el espectro sigue a los deslizadores. La vista
-«Mössbauer 3D» está reservada (`Layers/Moss3DLayer.cs`) para una versión posterior.
+la izquierda y espectro a la derecha. Hecha la simulación con los dos modos de controles del
+original y la antigua ventana «Interactive» integrada: con «Actualización en vivo» el espectro sigue
+a los deslizadores. La vista «Mössbauer 3D» está reservada (`Layers/Moss3DLayer.cs`) para una
+versión posterior.
+- **Controles de Nexus**: material, isótopo, muestra, velocidad y forma de onda, y parámetros
+  hiperfinos (con QS σ).
+- **Controles físicos** (port de `ControlesFisicos.java` y `FisicaMossbauer.java`): temperatura,
+  campo externo y su ángulo, cristal (θ Debye, spin, temperatura de orden, campo hiperfino a 0 K,
+  ferro o antiferro, de `data/material_physics.json`), áreas de los picos (polvo, A2/A3, A+/A−) y
+  transductor (forma de onda, frecuencia y amplitud). Dan f (Debye), el Doppler de segundo orden,
+  el campo efectivo (Brillouin) y los ángulos del campo y del EFG. Las fórmulas coinciden con las
+  del Java hasta 3·10⁻¹³, y lo que se envía al motor con `estado_fisico` del Python original.
 
 Actualización en vivo (`--bench`, 12 núcleos, deslizador arrastrado a 120 cambios/s): ~56
 espectros/s, limitados por el refresco de la pantalla; motor 6 ms (10 ms con QS σ), dibujo < 1 ms,
 latencia mediana del control a la pantalla 9–22 ms.
 
-Siguiente en la interfaz: controles físicos (temperatura, campo externo, A2/A3), verificación de
-espectros experimentales, editor de componentes y solapamiento de fases.
+Siguiente en la interfaz: verificación de espectros experimentales, editor de componentes,
+solapamiento de fases y los efectos experimentales de la ventana Interactive (ruido, no linealidad,
+deriva).
 
 No hace falta para la interfaz, porque Interactive_Moss no lo usa: ensanchamiento gaussiano, textura,
 factor de la fuente distinto de 1 y filtrado temporal de Nexus.

@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -63,6 +64,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         foreach (var p in SampleParameters.Concat(HyperfineParameters))
             p.Changed += _ => ParametersChanged();
+        SampleAngle.Changed += p => Physical.SampleAngle = p.Value;
+
+        Frequency = new ParameterItem("frequency", "Frecuencia", "Hz", 1, 100, 25, 1, "0",
+            "Frecuencia de oscilación del transductor");
+        Amplitude = new ParameterItem("amplitude", "Amplitud", "µm", 1, 1000, 50, 1, "0",
+            "Amplitud del desplazamiento de la fuente: de −A a +A");
+        TransducerParameters = new[] { Frequency, Amplitude };
+        foreach (var p in TransducerParameters) p.Changed += _ => ParametersChanged();
+        Physical.Changed += ParametersChanged;
 
         Layers = new ObservableCollection<IMossLayer> { SpectrumLayer, Moss3DLayer };
         _selectedLayer = SpectrumLayer;
@@ -93,11 +103,29 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string? _selectedMaterial;
     [ObservableProperty] private string? _selectedIsotope;
     [ObservableProperty] private string _materialInfo = "";
+    [ObservableProperty] private string _sampleInfo = "";
+
+    /// <summary>Ángulo del campo con la muestra (el externo en modo físico) y espesor atravesado.</summary>
+    private void UpdateSampleInfo()
+    {
+        double field = IsPhysical ? Physical.FieldAngle.Value : Theta.Value;
+        double normal = Math.Abs(field - SampleAngle.Value);
+        double plane = 90.0 - Math.Min(normal, 180.0 - normal);
+        double crossed = Thickness.Value / Math.Cos(SampleAngle.Value * Math.PI / 180);
+        SampleInfo = string.Create(Inv, $"Campo–muestra {normal:0.0}° (normal), {plane:0.0}° (plano)\nEspesor atravesado {crossed:0.0} µm");
+    }
 
     private void LoadLibrary()
     {
         var list = _engine!.Request(new JsonObject { ["command"] = "list" });
-        foreach (var kv in list["isotopes"]!.AsObject()) Isotopes.Add(kv.Key);
+        foreach (var kv in list["isotopes"]!.AsObject())
+        {
+            Isotopes.Add(kv.Key);
+            var i = kv.Value!;
+            _isotopeData[kv.Key] = new IsotopeData(Num(i["energy_eV"]), Num(i["mass_u"]),
+                                                   Num(i["spin_ground"]), Num(i["spin_excited"]));
+        }
+        LoadMaterialPhysics(Path.Combine(_engine.DataDirectory, "material_physics.json"));
         foreach (var kv in list["materials"]!.AsObject())
         {
             Materials.Add(kv.Key);
@@ -108,6 +136,43 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         SelectedIsotope = Isotopes.Contains("Fe57") ? "Fe57" : Isotopes.FirstOrDefault();
         _suppress = false;
         UpdateMaterialInfo();
+        LoadPhysicsOfSelection();
+    }
+
+    private readonly Dictionary<string, IsotopeData> _isotopeData = new();
+    private readonly Dictionary<string, MaterialPhysics> _materialPhysics = new();
+
+    private static double Num(JsonNode? n) => n?.GetValue<double>() ?? double.NaN;
+
+    /// <summary>Temperatura de Debye y magnetismo de cada material (los usan los controles físicos).</summary>
+    private void LoadMaterialPhysics(string path)
+    {
+        if (!File.Exists(path)) return;
+        var doc = JsonNode.Parse(File.ReadAllText(path))!;
+        var debye = doc["debye"]?.AsObject();
+        var magnetism = doc["magnetism"]?.AsObject();
+        var names = new HashSet<string>();
+        if (debye != null) foreach (var kv in debye) names.Add(kv.Key);
+        if (magnetism != null) foreach (var kv in magnetism) names.Add(kv.Key);
+        foreach (var name in names)
+        {
+            double? d = debye?[name] is { } dn ? dn.GetValue<double>() : null;
+            var m = magnetism?[name];
+            _materialPhysics[name] = m == null
+                ? new MaterialPhysics(d, 0, 0, 0, false)
+                : new MaterialPhysics(d, Num(m["spin"]), Num(m["order"]),
+                                      m["field_0K"]?.GetValue<double>() ?? 0,
+                                      m["type"]?.GetValue<string>() == "AF");
+        }
+    }
+
+    private void LoadPhysicsOfSelection()
+    {
+        bool s = _suppress;
+        _suppress = true;
+        Physical.LoadMaterial(SelectedMaterial != null && _materialPhysics.TryGetValue(SelectedMaterial, out var m) ? m : null);
+        Physical.SetIsotope(SelectedIsotope ?? "", SelectedIsotope != null && _isotopeData.TryGetValue(SelectedIsotope, out var i) ? i : null);
+        _suppress = s;
     }
 
     partial void OnSelectedMaterialChanged(string? value)
@@ -121,12 +186,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _suppress = s;
         }
         UpdateMaterialInfo();
+        LoadPhysicsOfSelection();
         ParametersChanged();
     }
 
     partial void OnSelectedIsotopeChanged(string? value)
     {
         UpdateMaterialInfo();
+        LoadPhysicsOfSelection();
         ParametersChanged();
     }
 
@@ -160,12 +227,33 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _isotropic = true;
     partial void OnIsotropicChanged(bool value) => ParametersChanged();
 
+    // ───── Modo de controles ─────
+    public PhysicalControls Physical { get; } = new();
+    public string[] ControlModes { get; } = { "Controles de Nexus", "Controles físicos" };
+    [ObservableProperty] private int _controlModeIndex;
+    public bool IsPhysical => ControlModeIndex == 1;
+    public bool IsNexus => !IsPhysical;
+
+    /// <summary>
+    /// En modo físico, el campo, f, θ, «Isotrópico» y los ángulos de Euler salen de los controles
+    /// físicos y se ocultan; el resto de hiperfinos es común a los dos modos.
+    /// </summary>
+    partial void OnControlModeIndexChanged(int value)
+    {
+        foreach (var p in new[] { Field, Lamb, Theta, Alpha, Beta, Gamma }) p.IsVisible = !IsPhysical;
+        OnPropertyChanged(nameof(IsPhysical));
+        OnPropertyChanged(nameof(IsNexus));
+        LockY = false;
+        ParametersChanged();
+    }
+
     [RelayCommand]
     private void ResetHyperfine()
     {
         _suppress = true;
         foreach (var p in HyperfineParameters) p.Reset();
         Isotropic = true;
+        if (IsPhysical) Physical.Reset();
         _suppress = false;
         ParametersChanged();
     }
@@ -190,6 +278,45 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     partial void OnChannelIndexChanged(int value) => ParametersChanged();
     partial void OnWaveformIndexChanged(int value) => ParametersChanged();
 
+    // Transductor (controles físicos): v_max = factor · A · f
+    public string[] TransducerWaveforms { get; } =
+    {
+        "Triangular (aceleración constante)",
+        "Sinusoidal",
+        "Cuadrada (velocidad constante por pasos)",
+    };
+    private static readonly string[] TransducerCodes = { "triangular", "sinusoidal", "square" };
+    // Triangular: x va de −A a A en T/4 con v lineal; sinusoidal: 2πAf; cuadrada: 2A en T/2
+    private static readonly double[] TransducerFactors = { 8.0, 2.0 * Math.PI, 4.0 };
+
+    public ParameterItem Frequency { get; }
+    public ParameterItem Amplitude { get; }
+    public ParameterItem[] TransducerParameters { get; }
+    [ObservableProperty] private int _transducerIndex;
+    [ObservableProperty] private string _velocityInfo = "";
+    partial void OnTransducerIndexChanged(int value) => ParametersChanged();
+
+    private int Channels => ChannelOptions[Math.Clamp(ChannelIndex, 0, ChannelOptions.Length - 1)];
+    private double TransducerVmax =>
+        TransducerFactors[Math.Clamp(TransducerIndex, 0, 2)] * Amplitude.Value / 1000.0 * Frequency.Value;
+
+    private void UpdateVelocityInfo()
+    {
+        int n = Channels;
+        if (!IsPhysical)
+        {
+            VelocityInfo = string.Create(Inv, $"Δv entre canales: {((double)((VelocityMax ?? 10) - (VelocityMin ?? -10))) / (n - 1):0.0000} mm/s");
+            return;
+        }
+        double v = TransducerVmax, f = Frequency.Value;
+        VelocityInfo = Math.Clamp(TransducerIndex, 0, 2) switch
+        {
+            0 => string.Create(Inv, $"v máx = ±{v:0.00} mm/s\nΔv por canal {4 * v / n:0.0000} mm/s · {1e6 / (f * n):0} µs por canal\nEspectro en espejo: {n / 2} velocidades"),
+            1 => string.Create(Inv, $"v máx = ±{v:0.00} mm/s\nΔv por canal de {v * (1 - Math.Cos(2 * Math.PI / n)):0.0000} (extremos) a {2 * Math.PI * v / n:0.0000} mm/s (centro)\n{1e6 / (f * n):0} µs por canal · espejo: {n / 2} velocidades"),
+            _ => string.Create(Inv, $"v máx = ±{v:0.00} mm/s\n±v constante en cada semiperiodo ({500.0 / f:0.0} ms)\n{n} pasos de {2 * v / n:0.0000} mm/s, de −v máx a +v máx"),
+        };
+    }
+
     // ───── Ejecución ─────
     [ObservableProperty] private bool _liveUpdate = true;
     [ObservableProperty] private string _statusText = "";
@@ -212,7 +339,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private void Recalculate()
     {
         if (_controller == null || SelectedMaterial == null) return;
-        if (!(VelocityMax > VelocityMin))
+        UpdateVelocityInfo();
+        UpdateSampleInfo();
+        if (IsNexus && !(VelocityMax > VelocityMin))
         {
             StatusText = "La velocidad máxima debe ser mayor que la mínima.";
             return;
@@ -237,6 +366,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             ["lamb_moessbauer"] = Lamb.Value,
             ["isotropic"] = Isotropic,
         };
+        if (IsPhysical)
+        {
+            // El isomer shift del control es el de 300 K: se le suma el Doppler de segundo orden.
+            // Solo el ángulo β del EFG (α = γ = 0), como en el original.
+            var st = Physical.State();
+            site["isomer"] = Isomer.Value + (double.IsNaN(st.DopplerShift) ? 0 : st.DopplerShift);
+            site["magnetic_field"] = st.EffectiveField;
+            site["magnetic_theta"] = st.Theta;
+            site["quadrupole_alpha"] = 0.0;
+            site["quadrupole_beta"] = st.Beta;
+            site["quadrupole_gamma"] = 0.0;
+            site["isotropic"] = st.Isotropic;
+            if (double.IsNaN(st.Lamb)) site.Remove("lamb_moessbauer");   // el del material
+            else site["lamb_moessbauer"] = st.Lamb;
+        }
         if (QsSigma.Value >= 0.001)
             site["distributions"] = new JsonArray(new JsonObject
             {
@@ -246,13 +390,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             });
         // Muestra inclinada: el haz la atraviesa en d / cos ψ
         double thicknessNm = Thickness.Value * 1000 / Math.Cos(SampleAngle.Value * Math.PI / 180);
-        var velocity = new JsonObject
-        {
-            ["min"] = (double)(VelocityMin ?? -10),
-            ["max"] = (double)(VelocityMax ?? 10),
-            ["channels"] = ChannelOptions[Math.Clamp(ChannelIndex, 0, ChannelOptions.Length - 1)],
-            ["waveform"] = WaveformCodes[Math.Clamp(WaveformIndex, 0, WaveformCodes.Length - 1)],
-        };
+        var velocity = IsPhysical
+            ? new JsonObject
+            {
+                ["min"] = -TransducerVmax,
+                ["max"] = TransducerVmax,
+                ["channels"] = Channels,
+                ["waveform"] = TransducerCodes[Math.Clamp(TransducerIndex, 0, 2)],
+            }
+            : new JsonObject
+            {
+                ["min"] = (double)(VelocityMin ?? -10),
+                ["max"] = (double)(VelocityMax ?? 10),
+                ["channels"] = Channels,
+                ["waveform"] = WaveformCodes[Math.Clamp(WaveformIndex, 0, WaveformCodes.Length - 1)],
+            };
         var req = new JsonObject
         {
             ["command"] = "spectrum",

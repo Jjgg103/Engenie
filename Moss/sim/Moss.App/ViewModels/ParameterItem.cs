@@ -36,6 +36,7 @@ public sealed partial class ParameterItem : ObservableObject
 
     [ObservableProperty] private double _value;
     [ObservableProperty] private bool _isEnabled = true;
+    [ObservableProperty] private bool _isVisible = true;
 
     /// <summary>El valor para la casilla numérica (NumericUpDown trabaja con decimal).</summary>
     public decimal? BoxValue
