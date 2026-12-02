@@ -52,6 +52,8 @@
           <MenuItem Header="Generar espectro" Command="{Binding GenerateCommand}" InputGesture="F5" />
           <MenuItem Header="Guardar espectro simulado…" Click="OnSave" InputGesture="Ctrl+S" />
           <MenuItem Header="Cargar espectro experimental…" Click="OnLoadExperimental" InputGesture="Ctrl+O" />
+          <MenuItem Header="Añadir la simulación al solapamiento" Command="{Binding AddToOverlapCommand}" InputGesture="Ctrl+L" />
+          <MenuItem Header="Exportar el solapamiento…" Click="OnExportOverlap" />
           <Separator />
           <MenuItem Header="Salir" Click="OnExit" />
         </MenuItem>
@@ -95,6 +97,9 @@
                         Content="⟲  Restablecer" Command="{Binding ResetHyperfineCommand}"
                         ToolTip.Tip="Vuelve a los valores iniciales de los parámetros hiperfinos" />
               </Grid>
+              <Button Content="⧉  Añadir al solapamiento" Command="{Binding AddToOverlapCommand}" Margin="0,6,0,0"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Guarda esta configuración (material, parámetros hiperfinos, espesor) como una fase de la pestaña «Solapamiento»: el espectro de una aleación con varias fases en una sola muestra (Ctrl+L)" />
               <TextBlock Classes="help"
                          Text="En vivo, el espectro sigue a los deslizadores: si el motor está ocupado, solo se calcula el último valor." />
             </StackPanel>
@@ -503,6 +508,84 @@
         </StackPanel>
       </ScrollViewer>
 
+      <!-- Panel izquierdo del solapamiento: fases, composición y vista -->
+      <ScrollViewer Grid.Column="0" IsVisible="{Binding IsOverlap}">
+        <StackPanel Margin="12,12,14,12" DataContext="{Binding Overlap}" x:DataType="vm:OverlapViewModel">
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Composición (fracción de volumen)" />
+              <TextBlock Classes="help" Margin="0" Text="{Binding CountText}" />
+              <ItemsControl ItemsSource="{Binding Phases}" Margin="0,4,0,0">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:OverlapPhase">
+                    <Grid ColumnDefinitions="Auto,Auto,6,*,6,72,4,Auto,4,Auto" Margin="0,3">
+                      <CheckBox IsChecked="{Binding Visible}" MinWidth="0" Padding="0"
+                                ToolTip.Tip="Muestra u oculta esta fase en la gráfica" />
+                      <Border Grid.Column="1" Width="10" Height="10" CornerRadius="5" Background="{Binding Brush}"
+                              VerticalAlignment="Center" />
+                      <TextBox Grid.Column="3" Text="{Binding Name}" ToolTip.Tip="{Binding Mode, StringFormat='Nombre de la fase (controles {0})'}" />
+                      <NumericUpDown Grid.Column="5" Value="{Binding Fraction}" Minimum="0" Maximum="100" Increment="1"
+                                     FormatString="0.#" ShowButtonSpinner="False"
+                                     ToolTip.Tip="Porcentaje del volumen de la muestra que ocupa la fase" />
+                      <TextBlock Grid.Column="7" Text="%" VerticalAlignment="Center" />
+                      <Button Grid.Column="9" Content="✕" Padding="6,0" ToolTip.Tip="Quita la fase del solapamiento"
+                              Command="{Binding $parent[ItemsControl].((vm:OverlapViewModel)DataContext).RemovePhaseCommand}"
+                              CommandParameter="{Binding}" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Classes="help" Text="{Binding SumText}" />
+              <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0" IsVisible="{Binding HasPhases}">
+                <Button Content="Fracciones iguales" Command="{Binding EqualFractionsCommand}"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <Button Grid.Column="2" Content="Quitar todas" Command="{Binding ClearCommand}"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              </Grid>
+              <TextBlock Classes="label" Text="Espesor total (µm)" />
+              <NumericUpDown Value="{Binding ThicknessUm}" Minimum="0.001" Maximum="100000" Increment="0.5"
+                             FormatString="0.###" ShowButtonSpinner="False"
+                             ToolTip.Tip="Espesor que atraviesa el haz en la muestra completa; cada fase ocupa su fracción" />
+              <TextBlock Classes="help" Text="{Binding Error}" Foreground="#FF8A80"
+                         IsVisible="{Binding Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Velocidad" />
+              <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto">
+                <TextBlock Grid.Column="0" Classes="label" Text="Mínima (mm/s)" Margin="0" />
+                <TextBlock Grid.Column="2" Classes="label" Text="Máxima (mm/s)" Margin="0" />
+                <NumericUpDown Grid.Row="1" Grid.Column="0" Value="{Binding VelocityMin}" Minimum="-200" Maximum="200"
+                               Increment="0.5" FormatString="0.##" ShowButtonSpinner="False" />
+                <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding VelocityMax}" Minimum="-200" Maximum="200"
+                               Increment="0.5" FormatString="0.##" ShowButtonSpinner="False" />
+              </Grid>
+              <TextBlock Classes="label" Text="Canales" />
+              <ComboBox ItemsSource="{Binding ChannelOptions}" SelectedIndex="{Binding ChannelIndex}" HorizontalAlignment="Stretch" />
+              <TextBlock Classes="help" Text="Por defecto abarca las velocidades de todas las fases (una velocidad por canal)." />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Vista" />
+              <CheckBox Content="Normalizar al fondo no resonante" IsChecked="{Binding Normalize}"
+                        ToolTip.Tip="Divide cada curva por su transmisión sin absorción resonante: todas valen 1 fuera de las líneas" />
+              <CheckBox Content="Separar las fases" IsChecked="{Binding Separate}"
+                        ToolTip.Tip="Dibuja las fases escalonadas debajo del total, cada una con su línea base" />
+              <CheckBox Content="Mostrar el total (aleación)" IsChecked="{Binding ShowTotal}" />
+              <Button Content="Exportar datos…" Click="OnExportOverlap" IsEnabled="{Binding HasResult}" Margin="0,8,0,0"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Guarda velocidad, total y fases (absolutas y normalizadas) en un archivo de texto" />
+            </StackPanel>
+          </Border>
+
+        </StackPanel>
+      </ScrollViewer>
+
       <GridSplitter Grid.Column="1" Background="#0E0E12" ResizeDirection="Columns" />
 
       <!-- Panel derecho: el espectro o la vista 3D -->
@@ -647,6 +730,54 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+
+      <!-- Panel derecho del solapamiento: gráfica arriba, tabla de las fases abajo -->
+      <Grid Grid.Column="2" RowDefinitions="3*,4,2*" IsVisible="{Binding IsOverlap}">
+        <ctl:SpectrumView x:Name="OverlapPlot" ClipToBounds="True" Title="Solapamiento de fases" XLabel="Velocidad (mm/s)"
+                          EmptyMessage="Sin fases: en «Simulación», pulse «Añadir al solapamiento» (Ctrl+L) con cada material" />
+        <GridSplitter Grid.Row="1" Background="#0E0E12" ResizeDirection="Rows" />
+        <ScrollViewer Grid.Row="2" Background="{StaticResource PanelBg}">
+          <StackPanel Margin="16,10,16,12" DataContext="{Binding Overlap}" x:DataType="vm:OverlapViewModel" Spacing="2">
+            <TextBlock Text="{Binding ResultText}" FontSize="12" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="18,*,64,64,70,76,76,64,56,80,90,90,80" Margin="12,8,12,0" IsVisible="{Binding HasResult}">
+              <TextBlock Grid.Column="1" Classes="th" Text="Fase" />
+              <TextBlock Grid.Column="2" Classes="th" Text="Modo" />
+              <TextBlock Grid.Column="3" Classes="th" Text="B (T)" />
+              <TextBlock Grid.Column="4" Classes="th" Text="θ campo (°)" />
+              <TextBlock Grid.Column="5" Classes="th" Text="IS (mm/s)" />
+              <TextBlock Grid.Column="6" Classes="th" Text="QS (mm/s)" />
+              <TextBlock Grid.Column="7" Classes="th" Text="Ensanch." />
+              <TextBlock Grid.Column="8" Classes="th" Text="f" />
+              <TextBlock Grid.Column="9" Classes="th" Text="Fracción (%)" />
+              <TextBlock Grid.Column="10" Classes="th" Text="Área (mm/s)" />
+              <TextBlock Grid.Column="11" Classes="th" Text="Área rel. (%)" />
+              <TextBlock Grid.Column="12" Classes="th" Text="Prof. máx. (%)" />
+            </Grid>
+            <ItemsControl ItemsSource="{Binding Rows}" Margin="12,0,12,0"
+                          ToolTip.Tip="Área: absorción normalizada integrada en velocidad. Cada fase se calcula sola en su parte de la muestra; la del total es menor que la suma de las fases por la saturación.">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:OverlapRow">
+                  <Grid ColumnDefinitions="18,*,64,64,70,76,76,64,56,80,90,90,80" Margin="0,3">
+                    <Border Width="10" Height="10" CornerRadius="5" Background="{Binding Color}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="td" Text="{Binding Name}" />
+                    <TextBlock Grid.Column="2" Classes="td" Text="{Binding Mode}" />
+                    <TextBlock Grid.Column="3" Classes="td" Text="{Binding Field}" />
+                    <TextBlock Grid.Column="4" Classes="td" Text="{Binding Theta}" />
+                    <TextBlock Grid.Column="5" Classes="td" Text="{Binding Isomer}" />
+                    <TextBlock Grid.Column="6" Classes="td" Text="{Binding Quadrupole}" />
+                    <TextBlock Grid.Column="7" Classes="td" Text="{Binding Broadening}" />
+                    <TextBlock Grid.Column="8" Classes="td" Text="{Binding Lamb}" />
+                    <TextBlock Grid.Column="9" Classes="td" Text="{Binding Fraction}" />
+                    <TextBlock Grid.Column="10" Classes="td" Text="{Binding Area}" />
+                    <TextBlock Grid.Column="11" Classes="td" Text="{Binding RelativeArea}" />
+                    <TextBlock Grid.Column="12" Classes="td" Text="{Binding Depth}" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
           </StackPanel>
         </ScrollViewer>
       </Grid>

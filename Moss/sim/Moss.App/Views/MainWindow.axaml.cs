@@ -18,6 +18,7 @@ public partial class MainWindow : Window
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.F5), Command = new Relay(() => _vm?.GenerateCommand.Execute(null)) });
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.S, KeyModifiers.Control), Command = new Relay(() => OnSave(null, null!)) });
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.O, KeyModifiers.Control), Command = new Relay(() => OnLoadExperimental(null, null!)) });
+        KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.L, KeyModifiers.Control), Command = new Relay(() => _vm?.AddToOverlapCommand.Execute(null)) });
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -28,6 +29,7 @@ public partial class MainWindow : Window
             _vm.PlotChanged -= UpdatePlot;
             _vm.PropertyChanged -= OnVmChanged;
             _vm.Verification.PlotChanged -= UpdateVerifyPlot;
+            _vm.Overlap.PlotChanged -= UpdateOverlapPlot;
         }
         _vm = DataContext as MainViewModel;
         if (_vm == null) return;
@@ -35,8 +37,10 @@ public partial class MainWindow : Window
         _vm.PropertyChanged += OnVmChanged;
         View3D.Layer = _vm.Moss3DLayer;
         _vm.Verification.PlotChanged += UpdateVerifyPlot;
+        _vm.Overlap.PlotChanged += UpdateOverlapPlot;
         UpdatePlot();
         UpdateVerifyPlot();
+        UpdateOverlapPlot();
     }
 
     private void OnVmChanged(object? sender, PropertyChangedEventArgs e)
@@ -67,6 +71,36 @@ public partial class MainWindow : Window
         VerifyPlot.XLabel = xLabel;
         VerifyPlot.YLabel = yLabel;
         VerifyPlot.Series = series;
+    }
+
+    private void UpdateOverlapPlot()
+    {
+        if (_vm == null) return;
+        var (series, yLabel) = _vm.Overlap.CurrentPlot();
+        OverlapPlot.YLabel = yLabel;
+        OverlapPlot.Series = series;
+    }
+
+    private async void OnExportOverlap(object? sender, RoutedEventArgs e)
+    {
+        string? text = _vm?.Overlap.ExportText();
+        if (text == null)
+        {
+            await Message("Exportar el solapamiento", "No hay solapamiento calculado: añada fases desde «Simulación».");
+            return;
+        }
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Exportar el solapamiento",
+            SuggestedFileName = "solapamiento.txt",
+            DefaultExtension = "txt",
+            FileTypeChoices = new[] { new FilePickerFileType("Texto") { Patterns = new[] { "*.txt", "*.dat" } } },
+        });
+        if (file == null) return;
+        await using var stream = await file.OpenWriteAsync();
+        await using var writer = new StreamWriter(stream);
+        await writer.WriteAsync(text);
+        _vm!.StatusText = "Solapamiento guardado en " + (file.TryGetLocalPath() ?? file.Name);
     }
 
     // ───── Verificación ─────

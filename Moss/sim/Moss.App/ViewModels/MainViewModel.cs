@@ -99,20 +99,35 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             StatusText = "No se pudo cargar el motor (libmossengine): " + ex.GetBaseException().Message;
         }
         Verification ??= new VerificationViewModel(_engine, new[] { "Fe57" }, msg => StatusText = msg);
+        Overlap = new OverlapViewModel(_engine, msg => StatusText = msg);
         Recalculate();
     }
 
     // ───── Espacio de trabajo: simulación o verificación de un espectro experimental ─────
     public VerificationViewModel Verification { get; private set; } = null!;
-    public string[] Workspaces { get; } = { "Simulación", "Verificación" };
+    public OverlapViewModel Overlap { get; private set; } = null!;
+    public string[] Workspaces { get; } = { "Simulación", "Verificación", "Solapamiento" };
     [ObservableProperty] private int _workspaceIndex;
     public bool IsSimulation => WorkspaceIndex == 0;
     public bool IsVerification => WorkspaceIndex == 1;
+    public bool IsOverlap => WorkspaceIndex == 2;
 
     partial void OnWorkspaceIndexChanged(int value)
     {
         OnPropertyChanged(nameof(IsSimulation));
         OnPropertyChanged(nameof(IsVerification));
+        OnPropertyChanged(nameof(IsOverlap));
+    }
+
+    /// <summary>
+    /// «Añadir al solapamiento» (el «Solapar espectros» del original): la configuración actual de la
+    /// simulación pasa a ser una fase del solapamiento.
+    /// </summary>
+    [RelayCommand]
+    private void AddToOverlap()
+    {
+        string? error = Overlap.AddPhase(BuildRequest(), IsPhysical ? "Físico" : "Nexus");
+        StatusText = error ?? $"Añadida al solapamiento: {Overlap.Phases[^1].Name} ({Overlap.Phases.Count} fases). Véalo en la pestaña «Solapamiento».";
     }
 
     // ───── Biblioteca ─────

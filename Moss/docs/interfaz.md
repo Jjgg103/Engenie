@@ -52,6 +52,7 @@ pantalla), motor 6 ms (10 ms con QS σ, 21 sitios), dibujo < 1 ms, latencia medi
 | `ViewModels/VerificationViewModel.cs` | Verificación, port de `VentanaEspectroCargado` y `PanelDatosExperimentales`: petición común de `analyze`, `refine` y `compare`, filas de las tablas, veredicto, detalle, refinamiento, comparación y «Añadir a la biblioteca». Abre y cierra el editor (`EditCommand`, `Editor.Close()` al cargar, calibrar, refinar, comparar o elegir otro candidato). |
 | `ViewModels/EditorViewModel.cs` | Editor de componentes, port de `EditorComponentes.java` sobre `session_*`: componentes, modos Nexus / Físico / Simple, «libre», «Ajustar libres», «Restaurar», restricciones («Ligar»), añadir y quitar componentes, y su gráfica. |
 | `ViewModels/EditorParameter.cs` | Una fila del editor: deslizador con el intervalo alrededor del valor (`Show`), casilla que amplía el intervalo si se escribe fuera, «libre» y «ligado». Plantilla en `MainWindow.axaml`. |
+| `ViewModels/OverlapViewModel.cs` | Solapamiento de fases, port de `VentanaSolapamiento`: `OverlapPhase` (la petición de la simulación al pulsar «Añadir al solapamiento»), fracciones, espesor total, intervalo, una petición `spectrum` con `per_layer`, tabla de áreas y profundidades, vistas y exportación. |
 | `Simulation/SessionChannel.cs` | Peticiones a la sesión, de una en una: `Submit` (`session_set`, la última gana) y `RunAsync` (ajustar, añadir, ligar…, después del cambio pendiente). |
 | `Simulation/SpectrumController.cs` | Cálculo en vivo: un cálculo a la vez en otro hilo; si llegan peticiones mientras calcula, solo se hace la última. Avisa en el hilo de la interfaz. |
 | `Simulation/SpectrumFile.cs` | Lectura de espectros de texto como el original (una columna por canal o velocidad y cuentas; ignora cabeceras). |
@@ -63,6 +64,14 @@ Flujo de la simulación: un control cambia → `ParametersChanged` → `BuildReq
 `SpectrumController.Submit` → motor en otro hilo → `Computed` en el hilo de la interfaz →
 `PlotChanged` → `MainWindow.UpdatePlot` → `SpectrumView.Series`. La verificación usa
 `RequestAsync` directamente y su propio `PlotChanged` → `UpdateVerifyPlot`.
+
+Flujo del solapamiento: «Añadir al solapamiento» (Ctrl+L) en «Simulación» → `MainViewModel.AddToOverlap`
+→ `OverlapViewModel.AddPhase(BuildRequest(), modo)` guarda el material y el sitio ya resueltos (en
+modo Físico, con el campo, los ángulos y f calculados). Cada cambio de fracción, espesor o
+intervalo → `Recalculate` → una petición `spectrum` con una capa por fase con fracción > 0
+(espesor fracción × total), onda lineal y `per_layer: true` → total y cada fase sola. El fondo no
+resonante de cada curva es e^(−electronic_thickness) de `layer_info` (el total, el de la suma).
+Si llega una respuesta vieja, se descarta (`_sequence`).
 
 Flujo del editor: «Editar componentes» → `session_load` (mismos campos que `refine`) →
 `EditorViewModel.Load` (una `Component` por sitio de `refinement.phases`, con su capa y su sitio en el
@@ -94,6 +103,11 @@ todos los sitios de la capa. Las componentes añadidas van en una capa propia de
   doblete, ligar su ensanchamiento al de la componente 1 + 0,5 (sigue a la referencia), quitarlo
   (se va también la restricción) y restaurar. Y con ventana: arrastrar un deslizador recalcula en
   vivo (motor 25–30 ms con dos sitios).
+- **Solapamiento**, sin ventana con α-Fe + hematita desde la simulación: el total y la hematita sola
+  exportados coinciden con peticiones `spectrum` directas (Δ 5·10⁻⁹); el normalizado es total /
+  fondo; el área total / Σ fases vale 1,000 a 0,05 µm y 0,961 a 50 µm; una fase con fracción 0 no
+  entra en la muestra; «Separar» deja cada fase por debajo de la anterior; un isótopo distinto se
+  rechaza. Con ventana: añadir dos fases y las vistas normal y separada.
 - Capturas de cada pantalla (ver «Probar la interfaz»).
 
 Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mössbauer Hemozoina`:
@@ -143,7 +157,7 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
 | `VentanaRefinamiento` | Sección de refinamiento y comparación de «Verificación» | Hecho |
 | `EditorComponentes`, `MotorEditor`, `editor.py` | «Editar componentes» en «Verificación» | Hecho |
 | «Añadir componente» de `PanelDatosExperimentales` | Sección «Añadir componente» del editor | Hecho |
-| `VentanaSolapamiento`, `GraficoSolapamiento` | — | **Siguiente** |
+| `VentanaSolapamiento`, `GraficoSolapamiento`, «Solapar espectros» | Pestaña «Solapamiento» y «Añadir al solapamiento» (Ctrl+L) | Hecho, salvo «Guardar imagen» |
 | Guardar el espectro | Archivo → Guardar espectro simulado | Hecho |
 
 ## Lo siguiente
@@ -156,20 +170,21 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
   los cambios del editor.
 - Pendiente si hace falta: guardar el modelo editado (como espectro o como huella).
 
-### 1. Solapamiento de fases
+### Notas del solapamiento (hecho)
 
-Espectro de una aleación: varias fases en una sola muestra (una capa por fase, `per_layer: true`),
-con la fracción de volumen de cada una y el espesor total, y vistas normalizada y separada. En el
-original las fases eran las ventanas de simulación abiertas; aquí habría que poder guardar varias
-configuraciones de la simulación como fases.
+- Solo hay una ventana de simulación: las fases se guardan una a una con «Añadir al solapamiento»
+  (la configuración del momento; cambiar después la simulación no las cambia).
+- El área total / Σ fases baja de 1 solo si líneas de fases distintas coinciden en velocidad y la
+  muestra es gruesa: la saturación de cada fase ya está en su propia área.
+- Falta «Guardar imagen» (PNG de la gráfica) del original.
 
-### 2. Efectos experimentales de la ventana «Interactive»
+### 1. Efectos experimentales de la ventana «Interactive»
 
 Cuentas de la fuente (10⁵), fondo (2000), ruido instrumental, dispersión entre canales, deriva, no
 linealidad del transductor (v + c·v³) y efecto geométrico (1 − g·v²), con semilla fija
 (`calcular_espectro` en `InteractiveSpectrum.py`). Son posprocesado del espectro, así que pueden ir
 en la interfaz sin tocar el motor.
 
-### 3. Mössbauer 3D
+### 2. Mössbauer 3D
 
 Sin definir todavía. Ver la documentación de `Layers/Moss3DLayer.cs`.
