@@ -110,6 +110,12 @@ todos los sitios de la capa. Las componentes añadidas van en una capa propia de
   semilla, mismo ruido; el ruido fuera de resonancia es el de Poisson. La parte determinista
   (no linealidad, deriva, geometría, fondo) coincide con la fórmula del original en NumPy hasta
   3·10⁻⁷ (el ruido de Poisson que queda con N₀ = 10¹⁴).
+- **«Realizar ajuste»** (ventana «Interactive»), sin ventana con hematita: con el espectro ideal
+  devuelve los valores puestos; con la medida simulada (Poisson, fondo, efecto geométrico) quedan
+  dentro de 4σ con χ² reducido 0,97; con la no linealidad 0,0002 el campo sale sesgado (51,06 ±
+  0,02 T en lugar de 51,70); cambiar un control borra el ajuste. El ajuste parte de los valores
+  puestos (los datos salen de los mismos controles): comprueba el mínimo y los errores, no que
+  recupere los valores desde lejos.
 - **Solapamiento**, sin ventana con α-Fe + hematita desde la simulación: el total y la hematita sola
   exportados coinciden con peticiones `spectrum` directas (Δ 5·10⁻⁹); el normalizado es total /
   fondo; el área total / Σ fases vale 1,000 a 0,05 µm y 0,961 a 50 µm; una fase con fracción 0 no
@@ -159,7 +165,7 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
 |------------------|----------|--------|
 | `VentanaSimulacion`, `HyperfineParameter`, `ControlesMuestra`, `ControlesVelocidad` | Pestaña «Simulación» | Hecho |
 | `ControlesFisicos`, `FisicaMossbauer` | «Controles físicos» | Hecho |
-| `InteractiveSpectrum.py` (ventana «Interactive») | «Actualización en vivo» y sección «Efectos experimentales» | Hecho, salvo «Realizar ajuste» |
+| `InteractiveSpectrum.py` (ventana «Interactive») | «Actualización en vivo» y secciones «Efectos experimentales» y «Ajuste» | Hecho |
 | `VentanaEspectroCargado`, `PanelDatosExperimentales`, `VerificarEspectro` | Pestaña «Verificación» | Hecho |
 | `VentanaRefinamiento` | Sección de refinamiento y comparación de «Verificación» | Hecho |
 | `EditorComponentes`, `MotorEditor`, `editor.py` | «Editar componentes» en «Verificación» | Hecho |
@@ -193,8 +199,13 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
 - Diferencia a propósito: el original dibujaba I(v + c·v³) frente a v + c·v³, así que la no
   linealidad no se veía; aquí se dibuja frente a la velocidad nominal del canal.
 - El generador es el de .NET: con la misma semilla, el ruido no es el de NumPy número a número.
-- Falta «Realizar ajuste» de la ventana «Interactive» (ajustar IS, B, QS y ensanchamiento a la
-  medida simulada). Se puede hacer con la orden `fit` y los datos de `Displayed()`.
+- «Realizar ajuste» (`MainViewModel.FitSpectrum`): orden `fit` con el modelo de `BuildRequest()`
+  (la velocidad, la lista de puntos que se ven), IS, B, QS y ensanchamiento libres, y los datos de
+  `Displayed()` pasados a cuentas (× (N₀ + fondo)), con σ de Poisson más el ruido instrumental.
+  Con la medida simulada se ajustan también el fondo no resonante y la curvatura de la línea base
+  (efecto geométrico); la deriva y la dispersión entre canales no se modelan y suben el χ². A
+  diferencia del original, la distribución del QS se mantiene (fija) en el modelo. El ajuste se
+  guarda con la clave del espectro, la medida y la vista (`FitKey`) y desaparece si cambian.
 
 ### 1. Mössbauer 3D
 

@@ -224,6 +224,19 @@
 
           <Border Classes="section">
             <StackPanel>
+              <TextBlock Classes="header" Text="Ajuste" />
+              <Button Content="Realizar ajuste" Command="{Binding FitSpectrumCommand}" IsEnabled="{Binding !IsFitting}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Ajusta IS, B, QS y ensanchamiento a lo que se ve (la medida simulada o el espectro ideal), desde los valores actuales; el resto queda fijo" />
+              <TextBlock Classes="help" Text="{Binding FitText}" FontFamily="monospace"
+                         IsVisible="{Binding FitText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <TextBlock Classes="help"
+                         Text="Con la medida simulada se ajustan también el fondo y una curvatura de la línea base (efecto geométrico). El ajuste se borra al cambiar el espectro." />
+            </StackPanel>
+          </Border>
+
+          <Border Classes="section">
+            <StackPanel>
               <TextBlock Classes="header" Text="Visualización" />
               <TextBlock Classes="label" Text="Vista" />
               <ComboBox ItemsSource="{Binding Layers}" SelectedItem="{Binding SelectedLayer}">

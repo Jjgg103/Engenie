@@ -522,6 +522,107 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return (r.Velocity, y0, SimulateMeasurement ? ExperimentalEffects.Apply(r.Velocity, y0, CurrentEffects()) : null, null, false);
     }
 
+    // ───── Ajuste (el «Realizar ajuste» de la ventana «Interactive») ─────
+    private static readonly Color FitColor = Color.FromRgb(0x4C, 0xA3, 0xFF);
+    private static readonly (string Key, string Name, string Unit, int Decimals)[] FitParameters =
+    {
+        ("isomer", "IS", "mm/s", 3), ("magnetic_field", "B", "T", 2), ("quadrupole", "QS", "mm/s", 3),
+        ("broadening", "Ensanch.", "Γ", 3),
+    };
+    [ObservableProperty] private bool _isFitting;
+    [ObservableProperty] private string _fitText = "";
+
+    /// <summary>Lo que se ajustó: el espectro, la medida simulada y la vista de entonces.</summary>
+    private sealed record FitKey(long Sequence, EffectParameters? Effects, bool Normalize, bool Channels);
+    private (FitKey Key, double[] X, double[] Y)? _fit;
+
+    private FitKey? CurrentFitKey() => SpectrumLayer.Last is { } r
+        ? new FitKey(r.Sequence, SimulateMeasurement ? CurrentEffects() : null, Normalize, ShowChannels) : null;
+
+    /// <summary>La curva ajustada, si sigue correspondiendo a lo que se ve.</summary>
+    private (double[] X, double[] Y)? CurrentFit() =>
+        _fit is { } f && f.Key == CurrentFitKey() ? (f.X, f.Y) : null;
+
+    /// <summary>
+    /// Ajusta IS, B, QS y ensanchamiento a lo que se ve (la medida simulada o el espectro ideal)
+    /// con la orden <c>fit</c>, desde los valores actuales (en modo físico, ya traducidos: IS con el
+    /// Doppler de segundo orden y B efectivo). El resto del modelo queda fijo, también la
+    /// distribución del QS. Con la medida simulada se ajustan además el fondo no resonante y una
+    /// curvatura de la línea base (el efecto geométrico), y las σ son las de Poisson de las cuentas
+    /// más el ruido instrumental.
+    /// </summary>
+    [RelayCommand]
+    private async Task FitSpectrum()
+    {
+        if (_engine == null || IsFitting || Displayed() is not { } d || CurrentFitKey() is not { } key) return;
+        double[] velocity = d.Channels ? d.ChannelVelocity! : d.X;
+        double[] y = d.Measured ?? d.Ideal;
+        var e = CurrentEffects();
+        bool measured = d.Measured != null;
+        // Los datos en cuentas: con la medida, transmisión × (N₀ + fondo); sin ella, una escala cualquiera
+        double scale = measured ? e.SourceCounts + e.Background : 1e6 / Math.Max(y.Max(), 1e-12);
+        var counts = y.Select(t => t * scale).ToArray();
+        var sigma = counts.Select(c => measured
+            ? Math.Sqrt(Math.Max(c, 1) + Math.Pow(e.InstrumentNoise * scale, 2)) : Math.Sqrt(Math.Max(c, 1))).ToArray();
+
+        var model = BuildRequest();
+        model.Remove("command");
+        model["velocity"] = JsonSerializer.SerializeToNode(velocity);
+        var site = model["layers"]![0]!["sites"]![0]!;
+        var start = FitParameters.ToDictionary(p => p.Key, p => site[p.Key] is JsonValue v && v.TryGetValue<double>(out var x) ? x : double.NaN);
+        var parameters = new JsonArray(FitParameters.Select(p =>
+        {
+            var o = new JsonObject { ["path"] = "/layers/0/sites/0/" + p.Key, ["name"] = p.Key };
+            if (p.Key == "magnetic_field") o["min"] = 0.0;
+            return (JsonNode)o;
+        }).ToArray());
+        var req = new JsonObject
+        {
+            ["command"] = "fit", ["model"] = model, ["parameters"] = parameters,
+            ["data"] = new JsonObject { ["counts"] = JsonSerializer.SerializeToNode(counts), ["sigma"] = JsonSerializer.SerializeToNode(sigma) },
+            ["baseline"] = new JsonObject { ["fit"] = true, ["fit_background"] = measured, ["fit_curvature"] = measured },
+        };
+
+        IsFitting = true;
+        FitText = "Ajustando…";
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var r = await _engine.RequestAsync(req);
+            if (CurrentFitKey() != key)
+            {
+                FitText = "El espectro cambió durante el ajuste: vuelva a ajustar.";
+                return;
+            }
+            var fitted = r["spectrum"]!["fit"]!.Deserialize<double[]>()!.Select(c => c / scale).ToArray();
+            _fit = (key, d.X, fitted);
+            string isName = IsPhysical ? "IS (con Doppler 2º orden)" : "IS", bName = IsPhysical ? "B efectivo" : "B";
+            var parts = new List<string>();
+            foreach (var p in r["parameters"]!.AsArray())
+            {
+                string k = p!["name"]!.ToString();
+                if (FitParameters.FirstOrDefault(f => f.Key == k) is not { Key: not null } f) continue;
+                string name = k == "isomer" ? isName : k == "magnetic_field" ? bName : f.Name;
+                double v = p["value"]!.GetValue<double>();
+                double err = p["error"] is JsonValue ev && ev.TryGetValue<double>(out var x) ? x : double.NaN;
+                string fmt = "F" + f.Decimals;
+                parts.Add($"{name} {v.ToString(fmt, Inv)}" + (double.IsNaN(err) ? "" : $" ± {err.ToString(fmt, Inv)}") +
+                          $" {f.Unit} (puesto {start[k].ToString(fmt, Inv)})");
+            }
+            bool converged = r["converged"]?.GetValue<bool>() == true;
+            FitText = string.Create(Inv, $"χ² reducido {r["chi2_reduced"]!.GetValue<double>():0.000}") +
+                      (converged ? "" : " · NO CONVERGIÓ") + string.Create(Inv, $" · {sw.ElapsedMilliseconds} ms\n") +
+                      string.Join("\n", parts) +
+                      (measured ? "" : "\nSin «Simular la medida» se ajusta el espectro ideal: los valores deben ser los puestos.");
+            PlotChanged?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            FitText = "El ajuste falló: " + (ex is MossException ? ex.Message : ex.GetBaseException().Message);
+        }
+        finally { IsFitting = false; }
+    }
+
     // ───── Vista ─────
     public SpectrumLayer SpectrumLayer { get; } = new();
     public Moss3DLayer Moss3DLayer { get; } = new();
@@ -557,11 +658,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public (PlotSeries[] Series, string XLabel, (double, double)? XRange) CurrentPlot()
     {
         if (Displayed() is not { } d || SpectrumLayer.Last is not { } r) return (Array.Empty<PlotSeries>(), "Velocidad (mm/s)", null);
-        PlotSeries[] series = d.Measured is { } m
-            ? (ShowIdeal ? new[] { new PlotSeries("Medida simulada", d.X, m, SpectrumColor, Thickness: 1.6, Points: true),
-                                   new PlotSeries("Ideal", d.X, d.Ideal, IdealColor, Thickness: 1.4) }
-                         : new[] { new PlotSeries("", d.X, m, SpectrumColor, Thickness: 1.6, Points: true) })
-            : new[] { new PlotSeries("", d.X, d.Ideal, SpectrumColor) };
+        var list = new List<PlotSeries>();
+        if (d.Measured is { } m)
+        {
+            list.Add(new PlotSeries("Medida simulada", d.X, m, SpectrumColor, Thickness: 1.6, Points: true));
+            if (ShowIdeal) list.Add(new PlotSeries("Ideal", d.X, d.Ideal, IdealColor, Thickness: 1.4));
+        }
+        else list.Add(new PlotSeries(CurrentFit() != null ? "Espectro" : "", d.X, d.Ideal, SpectrumColor));
+        if (CurrentFit() is { } fit) list.Add(new PlotSeries("Ajuste", fit.X, fit.Y, FitColor, Thickness: 1.8, Dashed: d.Measured == null));
+        var series = list.ToArray();
         if (d.Channels) return (series, "Canal", (0, d.X.Length - 1));
         var vel = r.Request["velocity"]!;
         (double, double) range = (vel["min"]!.GetValue<double>(), vel["max"]!.GetValue<double>());
@@ -635,19 +740,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             var e = CurrentEffects();
             sb.AppendLine(string.Create(Inv, $"# Medida simulada: N0 {e.SourceCounts:0}, fondo {e.Background:0}, ruido {e.InstrumentNoise}, σ canal {e.ChannelSigma}, deriva {e.Drift}, no linealidad {e.Nonlinearity}, geométrico {e.Geometric}, semilla {e.Seed}"));
         }
-        string extra = d.Measured != null ? ", Ideal" : "";
+        var fitY = CurrentFit()?.Y;
+        string extra = (d.Measured != null ? ", Ideal" : "") + (fitY != null ? ", Ajuste" : "");
         var y = d.Measured ?? d.Ideal;
+        string Tail(int i) => (d.Measured != null ? string.Create(Inv, $" {d.Ideal[i]:F6}") : "") + (fitY != null ? string.Create(Inv, $" {fitY[i]:F6}") : "");
         if (d.Channels && d.ChannelVelocity is { } cv)
         {
             sb.AppendLine("Canal, Velocidad (mm/s), Intensidad" + extra);
             for (int i = 0; i < y.Length; i++)
-                sb.AppendLine(string.Create(Inv, $"{i} {cv[i]:F6} {y[i]:F6}") + (d.Measured != null ? string.Create(Inv, $" {d.Ideal[i]:F6}") : ""));
+                sb.AppendLine(string.Create(Inv, $"{i} {cv[i]:F6} {y[i]:F6}") + Tail(i));
         }
         else
         {
             sb.AppendLine("Velocidad (mm/s), Intensidad" + extra);
             for (int i = 0; i < y.Length; i++)
-                sb.AppendLine(string.Create(Inv, $"{d.X[i]:F6} {y[i]:F6}") + (d.Measured != null ? string.Create(Inv, $" {d.Ideal[i]:F6}") : ""));
+                sb.AppendLine(string.Create(Inv, $"{d.X[i]:F6} {y[i]:F6}") + Tail(i));
         }
         return sb.ToString();
     }
