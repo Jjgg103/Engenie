@@ -91,7 +91,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             StatusText = $"Motor Moss {MossEngine.Version} · datos en {_engine.DataDirectory}";
             // Analizables: ⁵⁷Fe y los isótopos con transición 1/2 → 3/2 (como ¹¹⁹Sn)
             var analyzable = new[] { "Fe57" }.Concat(_isotopeData.Where(kv => kv.Value.IsDipolar && kv.Key != "Fe57").Select(kv => kv.Key));
-            Verification = new VerificationViewModel(_engine, analyzable, msg => StatusText = msg);
+            var context = new EditorContext(_isotopeData, _materialPhysics, _materialLamb);
+            Verification = new VerificationViewModel(_engine, analyzable, msg => StatusText = msg, context);
         }
         catch (Exception ex)
         {
@@ -147,6 +148,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             Materials.Add(kv.Key);
             _materialIsotope[kv.Key] = kv.Value?["isotope"]?.GetValue<string>();
+            if (kv.Value?["lamb_moessbauer"] is JsonValue lm && lm.TryGetValue<double>(out var f)) _materialLamb[kv.Key] = f;
         }
         _suppress = true;
         SelectedMaterial = Materials.Contains("Fe2O3") ? "Fe2O3" : Materials.FirstOrDefault();
@@ -158,6 +160,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private readonly Dictionary<string, IsotopeData> _isotopeData = new();
     private readonly Dictionary<string, MaterialPhysics> _materialPhysics = new();
+    private readonly Dictionary<string, double> _materialLamb = new();
 
     private static double Num(JsonNode? n) => n?.GetValue<double>() ?? double.NaN;
 
@@ -565,6 +568,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _controller?.Dispose();
+        Verification?.Editor.Dispose();
         // El motor puede estar calculando en otro hilo: se deja que el proceso lo libere al salir
     }
 }

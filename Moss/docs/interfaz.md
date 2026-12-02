@@ -49,7 +49,10 @@ pantalla), motor 6 ms (10 ms con QS σ, 21 sitios), dibujo < 1 ms, latencia medi
 | `ViewModels/ParameterItem.cs` | Un parámetro continuo: deslizador más casilla numérica (`BoxValue` en `decimal`), `IsVisible`, `IsEnabled` y el evento `Changed`. La plantilla está en `MainWindow.axaml` (`Window.DataTemplates`). |
 | `ViewModels/PhysicalControls.cs` | Controles físicos, port de `ControlesFisicos.java`: entorno, cristal, áreas de los picos y su sincronización (A2/A3 ligado al ángulo del campo externo cuando orienta la muestra). |
 | `Physics/MossbauerPhysics.cs` | Port de `FisicaMossbauer.java`: Debye (f y Doppler de 2º orden), Brillouin y razones de áreas. |
-| `ViewModels/VerificationViewModel.cs` | Verificación, port de `VentanaEspectroCargado` y `PanelDatosExperimentales`: petición común de `analyze`, `refine` y `compare`, filas de las tablas, veredicto, detalle, refinamiento, comparación y «Añadir a la biblioteca». |
+| `ViewModels/VerificationViewModel.cs` | Verificación, port de `VentanaEspectroCargado` y `PanelDatosExperimentales`: petición común de `analyze`, `refine` y `compare`, filas de las tablas, veredicto, detalle, refinamiento, comparación y «Añadir a la biblioteca». Abre y cierra el editor (`EditCommand`, `Editor.Close()` al cargar, calibrar, refinar, comparar o elegir otro candidato). |
+| `ViewModels/EditorViewModel.cs` | Editor de componentes, port de `EditorComponentes.java` sobre `session_*`: componentes, modos Nexus / Físico / Simple, «libre», «Ajustar libres», «Restaurar», restricciones («Ligar»), añadir y quitar componentes, y su gráfica. |
+| `ViewModels/EditorParameter.cs` | Una fila del editor: deslizador con el intervalo alrededor del valor (`Show`), casilla que amplía el intervalo si se escribe fuera, «libre» y «ligado». Plantilla en `MainWindow.axaml`. |
+| `Simulation/SessionChannel.cs` | Peticiones a la sesión, de una en una: `Submit` (`session_set`, la última gana) y `RunAsync` (ajustar, añadir, ligar…, después del cambio pendiente). |
 | `Simulation/SpectrumController.cs` | Cálculo en vivo: un cálculo a la vez en otro hilo; si llegan peticiones mientras calcula, solo se hace la última. Avisa en el hilo de la interfaz. |
 | `Simulation/SpectrumFile.cs` | Lectura de espectros de texto como el original (una columna por canal o velocidad y cuentas; ignora cabeceras). |
 | `Controls/SpectrumView.cs` | Gráfica dibujada con `DrawingContext` (de `PlotView` de Bose): líneas, puntos (`PlotSeries.Points`), ejes X/Y fijos, cursor, leyenda y tiempo de dibujo. |
@@ -60,6 +63,19 @@ Flujo de la simulación: un control cambia → `ParametersChanged` → `BuildReq
 `SpectrumController.Submit` → motor en otro hilo → `Computed` en el hilo de la interfaz →
 `PlotChanged` → `MainWindow.UpdatePlot` → `SpectrumView.Series`. La verificación usa
 `RequestAsync` directamente y su propio `PlotChanged` → `UpdateVerifyPlot`.
+
+Flujo del editor: «Editar componentes» → `session_load` (mismos campos que `refine`) →
+`EditorViewModel.Load` (una `Component` por sitio de `refinement.phases`, con su capa y su sitio en el
+modelo). El editor guarda su copia del modelo (`_model`): cada control la cambia (`Get`/`Set` por
+clave: `is`, `qs`, `campo`, `theta`, `beta`, `iso`, `eta`, `ens`, `sigma`, `espesor`, `f`, `d1`, `e1`),
+aplica la física (modo Físico) y las restricciones en local, y envía el modelo entero con
+`session_set` (`model`, no `values`: `isotropic` es booleano y `values` solo admite números). Las
+respuestas de `session_set` solo cambian la gráfica y el χ²; tras `session_fit`, `session_constrain`,
+`session_add`, `session_remove` y `session_restore` el modelo de la sesión pasa a los controles
+(`TakeModel`). La σ de las distribuciones se muestra como σ y en el modelo es `fwhm` (× 2,3548);
+las restricciones de σ también van en FWHM. f es de la fase: se escribe como `lamb_moessbauer` en
+todos los sitios de la capa. Las componentes añadidas van en una capa propia de material genérico
+(Fe2O3 para ⁵⁷Fe, SnO2 para ¹¹⁹Sn), con un 25 % de la mediana de los espesores.
 
 ## Validación hecha
 
@@ -72,6 +88,12 @@ Flujo de la simulación: un control cambia → `ParametersChanged` → `BuildReq
   referencia libre (α-Fe, k = 1,0018; comparar: α-Fe y permalloy empatados, como en el original),
   mezcla sintética α-Fe + hematita (las dos fases; fracción de hierro en α-Fe 37 %, real 36 %) y
   fórmula mal escrita.
+- **Editor**, sin ventana, con una mezcla sintética α-Fe + hematita: abrir (χ² 0,916), campo de la
+  hematita a 50 T (χ² 86) y «Ajustar libres» con el campo libre (51,70 T, el real), entrar en el
+  modo Físico sin cambiar el espectro, 700 K baja el campo de la hematita a 37,6 T, añadir un
+  doblete, ligar su ensanchamiento al de la componente 1 + 0,5 (sigue a la referencia), quitarlo
+  (se va también la restricción) y restaurar. Y con ventana: arrastrar un deslizador recalcula en
+  vivo (motor 25–30 ms con dos sitios).
 - Capturas de cada pantalla (ver «Probar la interfaz»).
 
 Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mössbauer Hemozoina`:
@@ -119,56 +141,35 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
 | `InteractiveSpectrum.py` (ventana «Interactive») | «Actualización en vivo» | Hecho, salvo los efectos experimentales |
 | `VentanaEspectroCargado`, `PanelDatosExperimentales`, `VerificarEspectro` | Pestaña «Verificación» | Hecho |
 | `VentanaRefinamiento` | Sección de refinamiento y comparación de «Verificación» | Hecho |
-| `EditorComponentes`, `MotorEditor`, `editor.py` | — | **Siguiente** |
-| «Añadir componente» de `PanelDatosExperimentales` | — | Con el editor |
-| `VentanaSolapamiento`, `GraficoSolapamiento` | — | Pendiente |
+| `EditorComponentes`, `MotorEditor`, `editor.py` | «Editar componentes» en «Verificación» | Hecho |
+| «Añadir componente» de `PanelDatosExperimentales` | Sección «Añadir componente» del editor | Hecho |
+| `VentanaSolapamiento`, `GraficoSolapamiento` | — | **Siguiente** |
 | Guardar el espectro | Archivo → Guardar espectro simulado | Hecho |
 
 ## Lo siguiente
 
-### 1. Editor de componentes
+### Notas del editor de componentes (hecho)
 
-En el original aparecía a la derecha del espectro cargado tras «Calibrar», con el candidato elegido
-ya refinado (`EditorComponentes.java`, ~1300 líneas; motor en `editor.py`). En el motor ya está
-todo (`protocolo.md`, «Sesión del editor de componentes»):
+- El χ² reducido del motor usa g.l. = datos − parámetros del último ajuste: tras «Restaurar» o
+  «Ajustar libres» puede diferir del «refinado» con el mismo χ².
+- La tabla de refinamiento de la parte de abajo es la del candidato al abrir el editor; no sigue a
+  los cambios del editor.
+- Pendiente si hace falta: guardar el modelo editado (como espectro o como huella).
 
-- `session_load` con los mismos campos que `refine` (y `"analysis"` para no repetir el análisis)
-  abre la sesión con el candidato refinado. La respuesta trae el estado con la curva de cada
-  componente (`spectrum.sites[capa][sitio]`), los datos y los residuos.
-- `session_set` con `values: {ruta: valor}` al mover un control (unos 30 ms con dos sitios: sirve
-  para la actualización en vivo, con un controlador «la última petición gana» como
-  `SpectrumController`).
-- `session_fit` («Ajustar libres»: los parámetros marcados «libre»), `session_add` y
-  `session_remove` (añadir o quitar una componente o una fase), `session_constrain` («Ligar»:
-  k·valor + c entre componentes), `session_restore` y `session_close` (al cargar otro espectro o
-  cerrar).
-
-Controles del original para cada componente elegida:
-- comunes: IS, QS, η, ensanchamiento, σ de la distribución y espesor;
-- «Mod Nexus»: campo, θ, isotrópico y f;
-- «Mod Physic»: los de `PhysicalControls`. Al entrar se eligen θ_D y el campo de saturación para
-  que el espectro no cambie; temperatura y campo externo son de la medida y valen para todas;
-- «Mod Simple»: campo, razón de áreas, acoplamientos δ₁ y ε₁, y restricciones.
-
-Propuesta de colocación: una sección «Editor de componentes» en «Verificación», disponible tras
-«Calibrar». El panel izquierdo tendría la componente elegida y sus controles, reutilizando
-`ParameterItem` y `PhysicalControls`. La gráfica derecha mostraría los datos, el modelo de la sesión
-y la curva de cada componente.
-
-### 2. Solapamiento de fases
+### 1. Solapamiento de fases
 
 Espectro de una aleación: varias fases en una sola muestra (una capa por fase, `per_layer: true`),
 con la fracción de volumen de cada una y el espesor total, y vistas normalizada y separada. En el
 original las fases eran las ventanas de simulación abiertas; aquí habría que poder guardar varias
 configuraciones de la simulación como fases.
 
-### 3. Efectos experimentales de la ventana «Interactive»
+### 2. Efectos experimentales de la ventana «Interactive»
 
 Cuentas de la fuente (10⁵), fondo (2000), ruido instrumental, dispersión entre canales, deriva, no
 linealidad del transductor (v + c·v³) y efecto geométrico (1 − g·v²), con semilla fija
 (`calcular_espectro` en `InteractiveSpectrum.py`). Son posprocesado del espectro, así que pueden ir
 en la interfaz sin tocar el motor.
 
-### 4. Mössbauer 3D
+### 3. Mössbauer 3D
 
 Sin definir todavía. Ver la documentación de `Layers/Moss3DLayer.cs`.

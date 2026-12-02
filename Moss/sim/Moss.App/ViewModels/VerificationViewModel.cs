@@ -49,10 +49,13 @@ public sealed partial class VerificationViewModel : ObservableObject
     private readonly MossEngine? _engine;
     private readonly Action<string> _status;
 
-    public VerificationViewModel(MossEngine? engine, IEnumerable<string> analyzableIsotopes, Action<string> status)
+    public VerificationViewModel(MossEngine? engine, IEnumerable<string> analyzableIsotopes, Action<string> status,
+                                 EditorContext? editorContext = null)
     {
         _engine = engine;
         _status = status;
+        Editor = new EditorViewModel(engine, editorContext, status);
+        Editor.PlotChanged += () => PlotChanged?.Invoke();
         foreach (var i in analyzableIsotopes) Isotopes.Add(i);
         _isotope = Isotopes.Contains("Fe57") ? "Fe57" : Isotopes.FirstOrDefault() ?? "Fe57";
         UpdateReferenceOptions();
@@ -70,6 +73,7 @@ public sealed partial class VerificationViewModel : ObservableObject
     public void Load(string path)
     {
         File = SpectrumFile.Load(path);
+        Editor.Close();
         _analysis = null;
         _refinement = null;
         _comparison = null;
@@ -297,6 +301,7 @@ public sealed partial class VerificationViewModel : ObservableObject
     {
         var r = await Run("Calibrando…", () => BaseRequest("analyze"));
         if (r == null) return;
+        Editor.Close();
         _analysis = r;
         _refinement = null;
         _comparison = null;
@@ -318,10 +323,52 @@ public sealed partial class VerificationViewModel : ObservableObject
             return req;
         });
         if (r == null) return;
+        Editor.Close();
         _comparison = null;
         Comparisons.Clear();
         ShowRefinement(r);
     }
+
+    // ───── Editor de componentes ─────
+    public EditorViewModel Editor { get; }
+
+    /// <summary>
+    /// Abre el editor con el candidato elegido refinado con el modelo completo (<c>session_load</c>,
+    /// el «cargar» del original): cada componente se puede mover a mano, ajustar, ligar a otra, y
+    /// se pueden añadir componentes que no estaban en el ajuste.
+    /// </summary>
+    [RelayCommand]
+    private async Task Edit()
+    {
+        if (_analysis == null || IsBusy) return;
+        JsonObject req;
+        try
+        {
+            req = BaseRequest("session_load");
+            req["analysis"] = _analysis.DeepClone();
+            req["model"] = ModelIndex + 1;
+            req["hypothesis"] = SelectedHypothesis() is null ? 0 : CandidateIndex + 1;
+        }
+        catch (ArgumentException ex) { Message = ex.Message; return; }
+        IsBusy = true;
+        BusyText = "Refinando el candidato y abriendo el editor…";
+        Message = "";
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var r = await Editor.Open(req);
+            if (r == null) { Message = Editor.StatusText; return; }
+            _status($"Editor de componentes abierto: {sw.ElapsedMilliseconds} ms");
+            _comparison = null;
+            Comparisons.Clear();
+            OnPropertyChanged(nameof(HasComparison));
+            if (r["refinement"] is JsonObject refinement) ShowRefinement(refinement);
+        }
+        finally { IsBusy = false; BusyText = ""; }
+    }
+
+    [RelayCommand]
+    private void CloseEditor() => Editor.Close();
 
     [RelayCommand]
     private async Task Compare()
@@ -337,6 +384,7 @@ public sealed partial class VerificationViewModel : ObservableObject
             return req;
         });
         if (r == null) return;
+        Editor.Close();
         _comparison = r;
         Comparisons.Clear();
         var cands = r["candidates"]?.AsArray() ?? new JsonArray();
@@ -468,6 +516,7 @@ public sealed partial class VerificationViewModel : ObservableObject
     {
         var m = SelectedModel();
         if (m == null) return;
+        Editor.Close();
         _refinement = null;
         Phases.Clear();
         RefinementSummary = "";
@@ -778,6 +827,8 @@ public sealed partial class VerificationViewModel : ObservableObject
         if (File == null) return (Array.Empty<PlotSeries>(), "Verificación de un espectro experimental", "Velocidad (mm/s)", "");
         string name = System.IO.Path.GetFileName(File.Path);
         var list = new List<PlotSeries>();
+        if (Editor.IsOpen)
+            return (Editor.CurrentPlot(), $"Editor de componentes: {name}", "Velocidad (mm/s)", Normalized);
         if (_refinement is { } r && r["fit"] is JsonObject fit)
         {
             double b = Num(r["baseline"]?["counts"]);

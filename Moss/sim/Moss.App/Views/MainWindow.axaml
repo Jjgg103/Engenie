@@ -25,6 +25,22 @@
                 SmallChange="{Binding Step}" LargeChange="{Binding Step}" Margin="0,-8,0,-8" />
       </StackPanel>
     </DataTemplate>
+    <!-- Un parámetro del editor de componentes: nombre, valor, «libre» y deslizador -->
+    <DataTemplate x:DataType="vm:EditorParameter">
+      <StackPanel Margin="0,6,0,0" ToolTip.Tip="{Binding Tip}" IsVisible="{Binding IsVisible}">
+        <Grid ColumnDefinitions="*,Auto,70">
+          <TextBlock Classes="label" Text="{Binding Title}" Margin="0" VerticalAlignment="Center"
+                     Opacity="{Binding IsEnabled, Converter={x:Static ctl:BoolOpacity.Instance}}" />
+          <NumericUpDown Grid.Column="1" Width="84" Value="{Binding BoxValue}" Increment="{Binding StepBox}"
+                         FormatString="{Binding Format}" ShowButtonSpinner="False" IsEnabled="{Binding IsEnabled}" />
+          <CheckBox Grid.Column="2" Content="libre" IsChecked="{Binding IsFree}" IsVisible="{Binding CanFree}"
+                    IsEnabled="{Binding !IsLinked}" Margin="8,0,0,0" FontSize="11" MinWidth="0" Padding="4,0,0,0"
+                    ToolTip.Tip="Se ajusta con «Ajustar libres»" />
+        </Grid>
+        <Slider Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Value}"
+                SmallChange="{Binding Step}" LargeChange="{Binding Step}" IsEnabled="{Binding IsEnabled}" Margin="0,-8,0,-8" />
+      </StackPanel>
+    </DataTemplate>
   </Window.DataTemplates>
 
   <DockPanel>
@@ -320,10 +336,169 @@
                       ToolTip.Tip="Refina los 3 candidatos más probables y los ordena por el ajuste completo" />
               <Button Content="Añadir a la biblioteca…" Click="OnAddToLibrary" IsEnabled="{Binding CanAddToLibrary}"
                       HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="{Binding AddTip}" />
+              <Button Content="✎  Editar componentes" Command="{Binding EditCommand}" IsEnabled="{Binding CanRefine}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Refina el candidato elegido y lo abre en el editor: cada componente se mueve a mano con el espectro a la vista, se ajusta, se liga a otra o se añaden componentes nuevas" />
               <TextBlock Classes="help" Margin="0"
                          Text="Refinar: una capa por material (saturación, f, textura) con escala y fondo libres. Da la fracción del elemento resonante en cada fase." />
             </StackPanel>
           </Border>
+
+          <!-- Editor de componentes (EditorComponentes del original) -->
+          <StackPanel DataContext="{Binding Editor}" x:DataType="vm:EditorViewModel" IsVisible="{Binding IsOpen}">
+            <Border Classes="section">
+              <StackPanel>
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="header" Text="Editor de componentes" />
+                  <Button Grid.Column="1" Content="✕" Command="{Binding $parent[ScrollViewer].((vm:VerificationViewModel)DataContext).CloseEditorCommand}"
+                          Padding="6,0" VerticalAlignment="Top" ToolTip.Tip="Cierra el editor y vuelve a la descomposición" />
+                </Grid>
+                <TextBlock Text="{Binding Chi2Text}" FontWeight="SemiBold" Margin="0,0,0,6" />
+                <ComboBox ItemsSource="{Binding ComponentItems}" SelectedIndex="{Binding ComponentIndex}" HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:EditorComponentItem">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Border Width="10" Height="10" CornerRadius="5" Background="{Binding Color}" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding Name}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <TextBlock Classes="help" Text="{Binding PhaseText}" />
+                <TextBlock Classes="help" Text="{Binding ShapeText}" Foreground="#FFB03B" FontWeight="SemiBold"
+                           IsVisible="{Binding ShapeText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Button Content="Quitar componente" Command="{Binding RemoveComponentCommand}" IsVisible="{Binding CanRemove}"
+                        IsEnabled="{Binding !IsBusy}" Margin="0,6,0,0" ToolTip.Tip="Quita del espectro esta componente añadida" />
+                <TextBlock Classes="label" Text="Modo" />
+                <ComboBox ItemsSource="{Binding Modes}" SelectedIndex="{Binding ModeIndex}" HorizontalAlignment="Stretch"
+                          ToolTip.Tip="Nexus: parámetros del motor en bruto. Físico: temperatura, campo externo, cristal y áreas de los picos. Simple: como en Recoil, con acoplamientos y restricciones entre componentes" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="section">
+              <StackPanel>
+                <TextBlock Classes="header" Text="Parámetros hiperfinos" />
+                <ItemsControl ItemsSource="{Binding Common}" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="section" IsVisible="{Binding IsNexusMode}">
+              <StackPanel>
+                <TextBlock Classes="header" Text="Parámetros del motor" />
+                <ItemsControl ItemsSource="{Binding NexusAngles}" />
+                <CheckBox Content="Isotrópico (polvo)" IsChecked="{Binding Isotropic}" Margin="0,6,0,0"
+                          ToolTip.Tip="Orientaciones al azar en 3D; el campo y el EFG quedan fijos entre sí" />
+                <ContentControl Content="{Binding Lamb}" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="section" IsVisible="{Binding IsPhysicalMode}">
+              <StackPanel>
+                <TextBlock Classes="header" Text="Controles físicos" />
+                <TextBlock Classes="help" Margin="0" Text="De la medida (todas las componentes):" />
+                <ItemsControl ItemsSource="{Binding Measurement}" />
+                <TextBlock Classes="help" Text="Del cristal de esta componente:" />
+                <ItemsControl ItemsSource="{Binding Crystal}" />
+                <Grid ColumnDefinitions="*,8,*" RowDefinitions="Auto,Auto" Margin="0,4,0,0">
+                  <TextBlock Grid.Column="0" Classes="label" Text="Spin S" />
+                  <TextBlock Grid.Column="2" Classes="label" Text="Orden magnético" />
+                  <ComboBox Grid.Row="1" Grid.Column="0" ItemsSource="{Binding SpinOptions}" SelectedIndex="{Binding SpinIndex}"
+                            HorizontalAlignment="Stretch" ToolTip.Tip="Spin del ion magnético (0 = sin orden magnético)" />
+                  <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding OrderOptions}" SelectedIndex="{Binding OrderIndex}"
+                            HorizontalAlignment="Stretch" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding Magnetism}" />
+                <TextBlock Classes="help" Text="{Binding AssumedText}" Foreground="#FFB03B"
+                           IsVisible="{Binding AssumedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <CheckBox Content="Polvo (orientaciones al azar)" IsChecked="{Binding Powder}" Margin="0,6,0,0" />
+                <ItemsControl ItemsSource="{Binding Areas}" />
+                <TextBlock Classes="help" Text="{Binding PhysicalText}" FontFamily="monospace" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="section" IsVisible="{Binding IsSimpleMode}">
+              <StackPanel>
+                <TextBlock Classes="header" Text="Como en Recoil" />
+                <ItemsControl ItemsSource="{Binding SimpleParameters}" />
+                <CheckBox Content="Polvo (orientaciones al azar)" IsChecked="{Binding SimplePowder}" Margin="0,6,0,0"
+                          ToolTip.Tip="Orientaciones al azar: A2/A3 = 2 en el sextete y A+/A− = 1 en el doblete" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="section" IsVisible="{Binding IsSimpleMode}">
+              <StackPanel>
+                <TextBlock Classes="header" Text="Restricciones entre componentes" />
+                <TextBlock Classes="help" Margin="0" Text="Ninguna." IsVisible="{Binding !HasConstraints}" />
+                <ItemsControl ItemsSource="{Binding ConstraintRows}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ConstraintRow">
+                      <Grid ColumnDefinitions="Auto,6,*" Margin="0,2">
+                        <Button Content="✕" Padding="6,0" ToolTip.Tip="Quita esta restricción"
+                                Command="{Binding $parent[ItemsControl].((vm:EditorViewModel)DataContext).UnlinkCommand}"
+                                CommandParameter="{Binding}" />
+                        <TextBlock Grid.Column="2" Text="{Binding Text}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Grid ColumnDefinitions="Auto,6,*,6,Auto,6,*" Margin="0,8,0,0">
+                  <TextBlock Text="Ligar" VerticalAlignment="Center" FontSize="12" />
+                  <ComboBox Grid.Column="2" ItemsSource="{Binding LinkParameters}" SelectedIndex="{Binding LinkParameterIndex}"
+                            HorizontalAlignment="Stretch" ToolTip.Tip="Parámetro de esta componente que pasa a depender del de otra" />
+                  <TextBlock Grid.Column="4" Text="al de" VerticalAlignment="Center" FontSize="12" />
+                  <ComboBox Grid.Column="6" ItemsSource="{Binding LinkReferences}" SelectedIndex="{Binding LinkReferenceIndex}"
+                            HorizontalAlignment="Stretch" ToolTip.Tip="Componente de referencia: su parámetro manda (y es el que se ajusta)" />
+                </Grid>
+                <Grid ColumnDefinitions="Auto,6,*,6,Auto,6,*,8,Auto" Margin="0,6,0,0">
+                  <TextBlock Text="× k" VerticalAlignment="Center" FontSize="12" />
+                  <NumericUpDown Grid.Column="2" Value="{Binding LinkFactor}" Increment="0.1" FormatString="0.####"
+                                 ShowButtonSpinner="False" ToolTip.Tip="Valor ligado = k × valor de la referencia + c" />
+                  <TextBlock Grid.Column="4" Text="+ c" VerticalAlignment="Center" FontSize="12" />
+                  <NumericUpDown Grid.Column="6" Value="{Binding LinkOffset}" Increment="0.01" FormatString="0.####"
+                                 ShowButtonSpinner="False" ToolTip.Tip="Valor ligado = k × valor de la referencia + c" />
+                  <Button Grid.Column="8" Content="Ligar" Command="{Binding LinkCommand}" IsEnabled="{Binding CanLink}"
+                          ToolTip.Tip="Liga el parámetro: deja de poder moverse y ajustarse por sí solo" />
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="section">
+              <StackPanel>
+                <TextBlock Classes="header" Text="Ajuste" />
+                <Grid ColumnDefinitions="*,8,*">
+                  <Button Content="Ajustar libres" Command="{Binding FitCommand}" IsEnabled="{Binding !IsBusy}"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                          Background="{StaticResource AccentRed}" Foreground="White"
+                          ToolTip.Tip="Ajusta los parámetros marcados como «libre» (de todas las componentes) desde los valores actuales, con la escala de cuentas; el resto queda fijo" />
+                  <Button Grid.Column="2" Content="⟲  Restaurar" Command="{Binding RestoreCommand}" IsEnabled="{Binding !IsBusy}"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                          ToolTip.Tip="Vuelve al candidato refinado (sin las componentes añadidas)" />
+                </Grid>
+                <TextBlock Classes="help" Text="{Binding FitText}" />
+              </StackPanel>
+            </Border>
+
+            <Border Classes="section">
+              <StackPanel>
+                <TextBlock Classes="header" Text="Añadir componente" />
+                <TextBlock Classes="help" Margin="0"
+                           Text="Una componente que no está en el ajuste. Va en una fase propia (material genérico) y se edita como las demás." />
+                <ComboBox ItemsSource="{Binding AddTypes}" SelectedIndex="{Binding AddTypeIndex}" HorizontalAlignment="Stretch" Margin="0,6,0,0" />
+                <Grid ColumnDefinitions="*,8,*,8,*" RowDefinitions="Auto,Auto">
+                  <TextBlock Grid.Column="0" Classes="label" Text="IS (mm/s)" />
+                  <TextBlock Grid.Column="2" Classes="label" Text="{Binding AddQuadrupoleLabel}" IsVisible="{Binding AddHasQuadrupole}" />
+                  <TextBlock Grid.Column="4" Classes="label" Text="Campo (T)" IsVisible="{Binding AddHasField}" />
+                  <NumericUpDown Grid.Row="1" Grid.Column="0" Value="{Binding AddIsomer}" Increment="0.01" FormatString="0.000" ShowButtonSpinner="False" />
+                  <NumericUpDown Grid.Row="1" Grid.Column="2" Value="{Binding AddQuadrupole}" Increment="0.01" FormatString="0.000"
+                                 ShowButtonSpinner="False" IsVisible="{Binding AddHasQuadrupole}" />
+                  <NumericUpDown Grid.Row="1" Grid.Column="4" Value="{Binding AddField}" Increment="0.1" FormatString="0.0#"
+                                 ShowButtonSpinner="False" IsVisible="{Binding AddHasField}" />
+                </Grid>
+                <Button Content="＋  Añadir" Command="{Binding AddComponentCommand}" IsEnabled="{Binding !IsBusy}" Margin="0,8,0,0"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
 
         </StackPanel>
       </ScrollViewer>
