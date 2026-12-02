@@ -197,6 +197,31 @@
             </StackPanel>
           </Border>
 
+          <!-- Efectos experimentales: la medida simulada (la ventana «Interactive» del original) -->
+          <Border Classes="section">
+            <StackPanel>
+              <TextBlock Classes="header" Text="Efectos experimentales" />
+              <CheckBox Content="Simular la medida" IsChecked="{Binding SimulateMeasurement}"
+                        ToolTip.Tip="Convierte el espectro ideal en una medida: cuentas de Poisson, fondo, ruido, eficiencia de los canales, deriva, no linealidad del transductor y efecto geométrico" />
+              <StackPanel IsVisible="{Binding SimulateMeasurement}">
+                <CheckBox Content="Mostrar también el espectro ideal" IsChecked="{Binding ShowIdeal}" />
+                <ItemsControl ItemsSource="{Binding EffectParameters}" />
+                <TextBlock Classes="label" Text="Semilla del ruido" />
+                <Grid ColumnDefinitions="*,8,Auto">
+                  <NumericUpDown Value="{Binding Seed}" Minimum="0" Maximum="2147483647" Increment="1" FormatString="0"
+                                 ShowButtonSpinner="False"
+                                 ToolTip.Tip="Con la semilla fija, mover un control cambia el espectro pero no el ruido" />
+                  <Button Grid.Column="2" Content="🎲  Otra" Command="{Binding NewSeedCommand}"
+                          ToolTip.Tip="Otra realización del ruido (otra medida con las mismas condiciones)" />
+                </Grid>
+                <Button Content="⟲  Valores por defecto" Command="{Binding ResetEffectsCommand}" Margin="0,8,0,0"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <TextBlock Classes="help"
+                           Text="Posprocesado del espectro ideal, sin recalcularlo: transmisión = cuentas / (N₀ + fondo). Se guarda con Archivo → Guardar espectro simulado." />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
           <Border Classes="section">
             <StackPanel>
               <TextBlock Classes="header" Text="Visualización" />

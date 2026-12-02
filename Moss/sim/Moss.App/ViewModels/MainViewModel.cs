@@ -31,6 +31,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     private static readonly Color SpectrumColor = Color.FromRgb(0xFF, 0x6A, 0x5C);
+    private static readonly Color IdealColor = Color.FromRgb(0x9A, 0x9A, 0xA4);
 
     private readonly MossEngine? _engine;
     private readonly SpectrumController? _controller;
@@ -73,6 +74,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         TransducerParameters = new[] { Frequency, Amplitude };
         foreach (var p in TransducerParameters) p.Changed += _ => ParametersChanged();
         Physical.Changed += ParametersChanged;
+
+        SourceCounts = new ParameterItem("source_counts", "Cuentas de la fuente N₀", "", 1000, 1e6, 1e5, 1000, "0",
+            "Cuentas por canal fuera de resonancia: con menos cuentas, más ruido de Poisson");
+        Background = new ParameterItem("background", "Fondo", "cuentas", 0, 20000, 2000, 100, "0",
+            "Cuentas no resonantes por canal (radiación de fondo, rayos X): las líneas pierden profundidad");
+        InstrumentNoise = new ParameterItem("inst_noise", "Ruido instrumental", "", 0, 0.05, 0, 0.001, "0.000",
+            "Ruido gaussiano añadido a la transmisión");
+        ChannelSigma = new ParameterItem("channel_sigma", "Dispersión entre canales σ", "", 0, 0.05, 0.01, 0.001, "0.000",
+            "Diferencias de eficiencia entre los canales del multicanal");
+        Drift = new ParameterItem("drift", "Deriva", "", 0, 0.05, 0.01, 0.001, "0.000",
+            "Deriva lenta de la eficiencia: un periodo a lo largo del espectro");
+        Nonlinearity = new ParameterItem("nonlinearity", "No linealidad c", "(mm/s)⁻²", 0, 0.002, 0.0002, 0.0001, "0.0000",
+            "Transductor no lineal: en el canal de velocidad v la fuente va a v + c·v³");
+        Geometric = new ParameterItem("geometric", "Efecto geométrico g", "(mm/s)⁻²", 0, 0.005, 0.0005, 0.0001, "0.0000",
+            "Ángulo sólido que cambia con la posición de la fuente: factor 1 − g·v²");
+        EffectParameters = new[] { SourceCounts, Background, InstrumentNoise, ChannelSigma, Drift, Nonlinearity, Geometric };
+        // Posprocesado del espectro ya calculado: no hace falta el motor
+        foreach (var p in EffectParameters) p.Changed += _ => { if (SimulateMeasurement) PlotChanged?.Invoke(); };
 
         Layers = new ObservableCollection<IMossLayer> { SpectrumLayer, Moss3DLayer };
         _selectedLayer = SpectrumLayer;
@@ -455,6 +474,54 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return req;
     }
 
+    // ───── Efectos experimentales (la ventana «Interactive» del original) ─────
+    public ParameterItem SourceCounts { get; }
+    public ParameterItem Background { get; }
+    public ParameterItem InstrumentNoise { get; }
+    public ParameterItem ChannelSigma { get; }
+    public ParameterItem Drift { get; }
+    public ParameterItem Nonlinearity { get; }
+    public ParameterItem Geometric { get; }
+    public ParameterItem[] EffectParameters { get; }
+    [ObservableProperty] private bool _simulateMeasurement;
+    [ObservableProperty] private bool _showIdeal = true;
+    [ObservableProperty] private decimal? _seed = 42;
+
+    partial void OnSimulateMeasurementChanged(bool value) { LockY = false; PlotChanged?.Invoke(); }
+    partial void OnShowIdealChanged(bool value) => PlotChanged?.Invoke();
+    partial void OnSeedChanged(decimal? value) { if (SimulateMeasurement) PlotChanged?.Invoke(); }
+
+    [RelayCommand]
+    private void NewSeed() => Seed = Random.Shared.Next(1, 1_000_000);
+
+    [RelayCommand]
+    private void ResetEffects()
+    {
+        foreach (var p in EffectParameters) p.Reset();
+    }
+
+    public EffectParameters CurrentEffects() => new(SourceCounts.Value, Background.Value, InstrumentNoise.Value,
+        ChannelSigma.Value, Drift.Value, Nonlinearity.Value, Geometric.Value, (int)(Seed ?? 42));
+
+    /// <summary>
+    /// Lo que se ve: eje X (velocidad o canal), el espectro ideal (normalizado si se pidió) y, con
+    /// «Simular la medida», el medido con los efectos experimentales.
+    /// </summary>
+    private (double[] X, double[] Ideal, double[]? Measured, double[]? ChannelVelocity, bool Channels)? Displayed()
+    {
+        if (SpectrumLayer.Last is not { } r) return null;
+        double k = Normalize && r.OffResonance > 0 ? 1 / r.OffResonance : 1;
+        double[] Scale(double[] y) => k == 1 ? y : y.Select(v => v * k).ToArray();
+        if (ShowChannels && r.ChannelIntensity is { } cy && r.ChannelVelocity is { } cv)
+        {
+            var x = Enumerable.Range(0, cy.Length).Select(i => (double)i).ToArray();
+            var ideal = Scale(cy);
+            return (x, ideal, SimulateMeasurement ? ExperimentalEffects.Apply(cv, ideal, CurrentEffects()) : null, cv, true);
+        }
+        var y0 = Scale(r.Intensity);
+        return (r.Velocity, y0, SimulateMeasurement ? ExperimentalEffects.Apply(r.Velocity, y0, CurrentEffects()) : null, null, false);
+    }
+
     // ───── Vista ─────
     public SpectrumLayer SpectrumLayer { get; } = new();
     public Moss3DLayer Moss3DLayer { get; } = new();
@@ -489,17 +556,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>Series para la gráfica, eje X y su intervalo, a partir del último espectro.</summary>
     public (PlotSeries[] Series, string XLabel, (double, double)? XRange) CurrentPlot()
     {
-        if (SpectrumLayer.Last is not { } r) return (Array.Empty<PlotSeries>(), "Velocidad (mm/s)", null);
-        double k = Normalize && r.OffResonance > 0 ? 1 / r.OffResonance : 1;
-        double[] Scale(double[] y) => k == 1 ? y : y.Select(v => v * k).ToArray();
-        if (ShowChannels && r.ChannelIntensity is { } cy)
-        {
-            var x = Enumerable.Range(0, cy.Length).Select(i => (double)i).ToArray();
-            return (new[] { new PlotSeries("", x, Scale(cy), SpectrumColor) }, "Canal", (0, cy.Length - 1));
-        }
+        if (Displayed() is not { } d || SpectrumLayer.Last is not { } r) return (Array.Empty<PlotSeries>(), "Velocidad (mm/s)", null);
+        PlotSeries[] series = d.Measured is { } m
+            ? (ShowIdeal ? new[] { new PlotSeries("Medida simulada", d.X, m, SpectrumColor, Thickness: 1.6, Points: true),
+                                   new PlotSeries("Ideal", d.X, d.Ideal, IdealColor, Thickness: 1.4) }
+                         : new[] { new PlotSeries("", d.X, m, SpectrumColor, Thickness: 1.6, Points: true) })
+            : new[] { new PlotSeries("", d.X, d.Ideal, SpectrumColor) };
+        if (d.Channels) return (series, "Canal", (0, d.X.Length - 1));
         var vel = r.Request["velocity"]!;
         (double, double) range = (vel["min"]!.GetValue<double>(), vel["max"]!.GetValue<double>());
-        return (new[] { new PlotSeries("", r.Velocity, Scale(r.Intensity), SpectrumColor) }, "Velocidad (mm/s)", range);
+        return (series, "Velocidad (mm/s)", range);
     }
 
     // ───── Resultados ─────
@@ -562,20 +628,26 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>El espectro que se ve, como texto (mismas columnas que guardaba Interactive_Moss).</summary>
     public string? ExportText()
     {
-        if (SpectrumLayer.Last is not { } r) return null;
-        double k = Normalize && r.OffResonance > 0 ? 1 / r.OffResonance : 1;
+        if (Displayed() is not { } d) return null;
         var sb = new StringBuilder();
-        if (ShowChannels && r.ChannelIntensity is { } cy && r.ChannelVelocity is { } cv)
+        if (d.Measured != null)
         {
-            sb.AppendLine("Canal, Velocidad (mm/s), Intensidad");
-            for (int i = 0; i < cy.Length; i++)
-                sb.AppendLine(string.Create(Inv, $"{i} {cv[i]:F6} {cy[i] * k:F6}"));
+            var e = CurrentEffects();
+            sb.AppendLine(string.Create(Inv, $"# Medida simulada: N0 {e.SourceCounts:0}, fondo {e.Background:0}, ruido {e.InstrumentNoise}, σ canal {e.ChannelSigma}, deriva {e.Drift}, no linealidad {e.Nonlinearity}, geométrico {e.Geometric}, semilla {e.Seed}"));
+        }
+        string extra = d.Measured != null ? ", Ideal" : "";
+        var y = d.Measured ?? d.Ideal;
+        if (d.Channels && d.ChannelVelocity is { } cv)
+        {
+            sb.AppendLine("Canal, Velocidad (mm/s), Intensidad" + extra);
+            for (int i = 0; i < y.Length; i++)
+                sb.AppendLine(string.Create(Inv, $"{i} {cv[i]:F6} {y[i]:F6}") + (d.Measured != null ? string.Create(Inv, $" {d.Ideal[i]:F6}") : ""));
         }
         else
         {
-            sb.AppendLine("Velocidad (mm/s), Intensidad");
-            for (int i = 0; i < r.Velocity.Length; i++)
-                sb.AppendLine(string.Create(Inv, $"{r.Velocity[i]:F6} {r.Intensity[i] * k:F6}"));
+            sb.AppendLine("Velocidad (mm/s), Intensidad" + extra);
+            for (int i = 0; i < y.Length; i++)
+                sb.AppendLine(string.Create(Inv, $"{d.X[i]:F6} {y[i]:F6}") + (d.Measured != null ? string.Create(Inv, $" {d.Ideal[i]:F6}") : ""));
         }
         return sb.ToString();
     }

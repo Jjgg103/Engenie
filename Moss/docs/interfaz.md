@@ -55,6 +55,7 @@ pantalla), motor 6 ms (10 ms con QS σ, 21 sitios), dibujo < 1 ms, latencia medi
 | `ViewModels/OverlapViewModel.cs` | Solapamiento de fases, port de `VentanaSolapamiento`: `OverlapPhase` (la petición de la simulación al pulsar «Añadir al solapamiento»), fracciones, espesor total, intervalo, una petición `spectrum` con `per_layer`, tabla de áreas y profundidades, vistas y exportación. |
 | `Simulation/SessionChannel.cs` | Peticiones a la sesión, de una en una: `Submit` (`session_set`, la última gana) y `RunAsync` (ajustar, añadir, ligar…, después del cambio pendiente). |
 | `Simulation/SpectrumController.cs` | Cálculo en vivo: un cálculo a la vez en otro hilo; si llegan peticiones mientras calcula, solo se hace la última. Avisa en el hilo de la interfaz. |
+| `Simulation/ExperimentalEffects.cs` | Efectos experimentales de la ventana «Interactive» (`calcular_espectro`): no linealidad, eficiencia por canal, deriva, efecto geométrico, cuentas de Poisson (PTRS) con fondo y ruido instrumental, con semilla fija. Los usa `MainViewModel.Displayed()` para la gráfica y para «Guardar espectro simulado». |
 | `Simulation/SpectrumFile.cs` | Lectura de espectros de texto como el original (una columna por canal o velocidad y cuentas; ignora cabeceras). |
 | `Controls/SpectrumView.cs` | Gráfica dibujada con `DrawingContext` (de `PlotView` de Bose): líneas, puntos (`PlotSeries.Points`), ejes X/Y fijos, cursor, leyenda y tiempo de dibujo. |
 | `Controls/AxisTicks.cs`, `Controls/Moss3DView.cs` | Marcas de los ejes; marcador de la vista 3D. |
@@ -103,6 +104,12 @@ todos los sitios de la capa. Las componentes añadidas van en una capa propia de
   doblete, ligar su ensanchamiento al de la componente 1 + 0,5 (sigue a la referencia), quitarlo
   (se va también la restricción) y restaurar. Y con ventana: arrastrar un deslizador recalcula en
   vivo (motor 25–30 ms con dos sitios).
+- **Efectos experimentales**: el generador de Poisson da la media y la varianza de λ de 0,7 a 10⁵; sin
+  efectos y con N₀ = 10¹⁴ la medida es el ideal; un fondo N₀/3 multiplica la profundidad por 0,75;
+  con c = 0,002 la línea 6 de la hematita pasa de 8,59 a 7,69 mm/s (v + c·v³ = v₀ da 7,68); misma
+  semilla, mismo ruido; el ruido fuera de resonancia es el de Poisson. La parte determinista
+  (no linealidad, deriva, geometría, fondo) coincide con la fórmula del original en NumPy hasta
+  3·10⁻⁷ (el ruido de Poisson que queda con N₀ = 10¹⁴).
 - **Solapamiento**, sin ventana con α-Fe + hematita desde la simulación: el total y la hematita sola
   exportados coinciden con peticiones `spectrum` directas (Δ 5·10⁻⁹); el normalizado es total /
   fondo; el área total / Σ fases vale 1,000 a 0,05 µm y 0,961 a 50 µm; una fase con fracción 0 no
@@ -152,7 +159,7 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
 |------------------|----------|--------|
 | `VentanaSimulacion`, `HyperfineParameter`, `ControlesMuestra`, `ControlesVelocidad` | Pestaña «Simulación» | Hecho |
 | `ControlesFisicos`, `FisicaMossbauer` | «Controles físicos» | Hecho |
-| `InteractiveSpectrum.py` (ventana «Interactive») | «Actualización en vivo» | Hecho, salvo los efectos experimentales |
+| `InteractiveSpectrum.py` (ventana «Interactive») | «Actualización en vivo» y sección «Efectos experimentales» | Hecho, salvo «Realizar ajuste» |
 | `VentanaEspectroCargado`, `PanelDatosExperimentales`, `VerificarEspectro` | Pestaña «Verificación» | Hecho |
 | `VentanaRefinamiento` | Sección de refinamiento y comparación de «Verificación» | Hecho |
 | `EditorComponentes`, `MotorEditor`, `editor.py` | «Editar componentes» en «Verificación» | Hecho |
@@ -178,13 +185,17 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
   muestra es gruesa: la saturación de cada fase ya está en su propia área.
 - Falta «Guardar imagen» (PNG de la gráfica) del original.
 
-### 1. Efectos experimentales de la ventana «Interactive»
+### Notas de los efectos experimentales (hecho)
 
-Cuentas de la fuente (10⁵), fondo (2000), ruido instrumental, dispersión entre canales, deriva, no
-linealidad del transductor (v + c·v³) y efecto geométrico (1 − g·v²), con semilla fija
-(`calcular_espectro` en `InteractiveSpectrum.py`). Son posprocesado del espectro, así que pueden ir
-en la interfaz sin tocar el motor.
+- Valores por defecto y orden de los efectos, los del original (N₀ 10⁵, fondo 2000, σ canal 0,01,
+  deriva 0,01, c 0,0002, g 0,0005, semilla 42). Con ellos el efecto geométrico baja un 5 % los
+  extremos de ±10 mm/s, como allí.
+- Diferencia a propósito: el original dibujaba I(v + c·v³) frente a v + c·v³, así que la no
+  linealidad no se veía; aquí se dibuja frente a la velocidad nominal del canal.
+- El generador es el de .NET: con la misma semilla, el ruido no es el de NumPy número a número.
+- Falta «Realizar ajuste» de la ventana «Interactive» (ajustar IS, B, QS y ensanchamiento a la
+  medida simulada). Se puede hacer con la orden `fit` y los datos de `Displayed()`.
 
-### 2. Mössbauer 3D
+### 1. Mössbauer 3D
 
 Sin definir todavía. Ver la documentación de `Layers/Moss3DLayer.cs`.
