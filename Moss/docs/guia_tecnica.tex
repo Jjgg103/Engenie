@@ -261,6 +261,23 @@ nada; con 5\,T de campo, sí.
     electrónica $\ee^{-\mu d}$). «Normalizar a 1 fuera de resonancia» la divide por ese fondo.
 \end{itemize}
 
+\subsection{IS y QS al elegir un material}
+
+Al elegir un material, y al pasar a los controles físicos o pulsar \boton{Restablecer} con ellos,
+el IS y el QS toman los valores de la huella del material a temperatura ambiente
+(\archivo{data/fingerprints.txt}, la que vale a 295\,K; el motor la da en \texttt{list} como
+\clave{room\_site}): $\alpha$-Fe 0 y 0, hematita 0,38 y $-0{,}21$ (el $2\varepsilon$ sobre la
+transición de Morin), magnetita 0,28 y 0 (el sitio A; la interfaz simula un solo sitio), SnO$_2$ 0 y
+0,55, etc. Las variantes \texttt{\_enriched} y los nombres de Nexus de la misma fase
+(\texttt{hematite}, \texttt{magnetite}, \texttt{permalloy}, \texttt{stainless\_steel}) usan la
+misma huella. En un sextete se pone $\mathrm{QS}=2\varepsilon$, que es lo que da el polvo con el EFG
+paralelo al campo, como en el refinamiento. Con los controles de Nexus también se carga el campo; con
+los físicos, el campo lo calculan Brillouin y el campo externo. Un material sin huella deja IS y QS
+en 0. Al arrancar, la simulación conserva los valores de demostración del original (Fe$_2$O$_3$ con
+10\,T y QS 0,8 en modo Nexus). Antes de esto, IS y QS se quedaban en 0 y 0,8 con cualquier material
+(también en el original), y el $\alpha$-Fe salía con las líneas 1--6 y 3--4 separadas
+$2\varepsilon=0{,}8$\,mm/s.
+
 %======================================================================
 \section{Pestaña «Simulación»}
 \label{sec:simulacion}
@@ -325,7 +342,7 @@ Campo magnético & \clave{magnetic\_field}, T & 0--55 & Campo hiperfino efectivo
   Desdobla en un sextete (en \iso{57}{Fe}). \tabularnewline
 Campo $\theta$ & °, 0--180 & & Ángulo del campo con el haz; solo sin «Isotrópico». \tabularnewline
 Lamb–Mössbauer $f$ & 0--1 & & Fracción de absorciones sin retroceso. \tabularnewline
-Isomer shift & \clave{isomer}, mm/s & $-1$--2 & Desplazamiento del centro (densidad electrónica en
+Isomer shift & \clave{isomer}, mm/s & $-1$--4 & Desplazamiento del centro (densidad electrónica en
   el núcleo). \tabularnewline
 Cuadrupolar QS & \clave{quadrupole}, mm/s & $-4$--4 & $eQV_{zz}/2$, con signo (ver
   sección~\ref{sec:unidades}). \tabularnewline
@@ -493,6 +510,66 @@ exporta los datos o una imagen. El área total es menor que la suma de las fases
 coincidentes en una muestra gruesa (saturación compartida).
 
 %======================================================================
+\section{Mössbauer 3D: barrido en temperatura}
+\label{sec:3d}
+
+La tercera dimensión es la temperatura: la orden \texttt{temperature\_scan} del motor calcula la
+superficie $I(v,T)$ (protocolo en \archivo{docs/protocolo.md}). A cada temperatura aplica a cada
+sitio la física de los controles físicos y calcula un \texttt{spectrum}.
+
+\begin{longtable}{@{}>{\raggedright}p{4.2cm}>{\raggedright}p{1.6cm}>{\raggedright\arraybackslash}p{9.8cm}@{}}
+\toprule
+Parámetro & Unidad & Significado y rango \\
+\midrule
+\endhead
+\clave{temperature} & K & Lista o \{min, max, steps\}: de 0 en adelante, 1--2000 temperaturas. \\
+\clave{reference\_temperature} & K & Temperatura del IS de los sitios (300 por defecto, como en la
+  interfaz). \\
+\clave{external\_field}, \clave{external\_theta} & T, ° & Campo externo y su ángulo con el haz. \\
+\clave{thermal.debye} & K & $\theta_D$: $f(T)$ y Doppler de segundo orden. \\
+\clave{thermal.spin}, \clave{order\_temperature}, \clave{field\_0K}, \clave{order} & --, K, T, F/AF &
+  Imanación de campo medio: $B_i(T)=B_0\,m(T)$ con $m=B_S\!\big(\tfrac{3S}{S+1}\tfrac{T_c}{T}m\big)$. \\
+\clave{thermal.oriented\_beta} & ° & $\beta$ del EFG si el campo externo orienta la muestra. \\
+\bottomrule
+\end{longtable}
+
+\begin{itemize}
+  \item $f(T)=\exp\!\big[-\tfrac{6E_R}{k\theta_D}\big(\tfrac14+(T/\theta_D)^2\!\int_0^{\theta_D/T}\!\tfrac{x}{e^x-1}dx\big)\big]$
+    sustituye al $f$ del sitio y del material.
+  \item IS$(T)$ = IS + $\delta_\text{SOD}(T)-\delta_\text{SOD}(T_\text{ref})$, con
+    $\delta_\text{SOD}=-\tfrac{9k\theta_D}{16Mc}\big[1+8(T/\theta_D)^4\!\int_0^{\theta_D/T}\!\tfrac{x^3}{e^x-1}dx\big]$.
+  \item Campo en el núcleo: ferro/ferri $|B_i-B_e|$; AF ordenado $\sqrt{B_i^2+B_e^2}$; sin orden
+    $B_e$. Orientado (sin polvo, $\theta=$ \clave{external\_theta}) si $B_e>0$ y no es un AF ordenado.
+  \item Sin datos de cristal (ni en \clave{thermal} ni en \archivo{material\_physics.json}), $f$, IS
+    y $B$ no cambian. Las distribuciones no cambian con $T$.
+  \item La respuesta trae, por temperatura, el área $\int(1-I/I_\infty)\,dv$ (mm/s), la profundidad
+    máxima y $f$, IS, $B_i$, $B$ y la orientación de cada sitio.
+\end{itemize}
+\subsection{La vista en la interfaz}
+Vista $\to$ \boton{Mössbauer 3D (temperatura)}, con los controles físicos (con los de Nexus no hay
+física térmica y la vista lo dice). Arriba, la superficie en OpenGL: $x$ = velocidad, $y$ =
+temperatura, altura y color = absorción $1-I/I_\infty$ normalizada a su máximo (escala viridis). En
+naranja, el espectro a la temperatura de los controles físicos, que se mueve sin recalcular el
+barrido. Abajo, una curva frente a $T$.
+\begin{longtable}{@{}>{\raggedright}p{4.2cm}>{\raggedright}p{1.6cm}>{\raggedright\arraybackslash}p{9.8cm}@{}}
+\toprule
+Control & Unidad & Significado y rango \\
+\midrule
+\endhead
+Temperatura mínima / máxima & K & 0--3000 (4 y 1100 por defecto). \\
+Temperaturas & -- & Espectros del barrido, 2--400 (100). \\
+Altura & -- & Altura de la absorción máxima frente al lado del suelo, 0,2--2 (0,8). \\
+Espectros sobre la superficie & -- & Unos 24 espectros del barrido dibujados como líneas. \\
+Curva frente a la temperatura & -- & Área $\int(1-I/I_\infty)\,dv$ (mm/s), profundidad máxima, $f$,
+  campo (en el núcleo y el interno) o IS con el Doppler de segundo orden. \\
+\bottomrule
+\end{longtable}
+Ratón: arrastrar gira, la rueda acerca y el doble clic (o \boton{Vista inicial}) vuelve a la vista
+inicial. La petición es la del espectro 2D con el IS de 300\,K del control, sin $f$ ni campo propios,
+la textura sin orientar y el cristal de los controles en \clave{thermal}; cada fila coincide con el
+espectro 2D a esa temperatura (diferencia $10^{-15}$).
+
+%======================================================================
 \section{Organización del código}
 \label{sec:codigo}
 
@@ -531,7 +608,9 @@ Archivo & Qué hace \\
   \texttt{compare} e \texttt{identify}. \\
 \archivo{engine\_session.cpp} & Sesión del editor (\texttt{session\_*}). \\
 \archivo{engine.cpp} & Reparto de órdenes; \texttt{spectrum}. \\
-\archivo{tests/validation.cpp} & 142 comprobaciones (145 con los espectros reales). \\
+\archivo{engine\_thermal.cpp} & \texttt{temperature\_scan} (Mössbauer 3D): física térmica de cada
+  sitio y un \texttt{spectrum} por temperatura, en paralelo. \\
+\archivo{tests/validation.cpp} & 163 comprobaciones (166 con los espectros reales). \\
 \bottomrule
 \end{longtable}
 
@@ -547,6 +626,10 @@ Archivo & Qué hace \\
 \archivo{PhysicalControls.cs} & Controles físicos, áreas y anchuras (A2/A3, A+/A$-$, razón de
   ensanchamientos), datos del isótopo (\clase{IsotopeData.GammaMmS}). \\
 \archivo{MossbauerPhysics.cs} & Debye, Brillouin y razones de áreas. \\
+\archivo{MainViewModel.Scan3D.cs} & Mössbauer 3D: petición \texttt{temperature\_scan}
+  (\clase{BuildScanRequest}), controles del barrido y curva frente a $T$. \\
+\archivo{Moss3DLayer.cs}, \archivo{Moss3DGlView.cs}, \archivo{Moss3DView.cs} & Escena (cámara, malla,
+  líneas, proyección), dibujo en OpenGL y ejes y ratón encima. \\
 \archivo{VerificationViewModel.cs} & Verificación: calibrar, refinar, comparar, Libertad total
   (\clase{ProposeCommand}, \clase{IdentifyCommand}), tabla de identificación y residuos
   (\clase{CurrentResiduals}). \\
@@ -605,7 +688,10 @@ Transmisión, $\exp(-F)$, fuente & \archivo{transmission.cpp} \\
 Línea base $B(1+sv+cv^2)[\ldots]$ & \archivo{engine\_fit.cpp} \\
 Límite $b\ge1$, razón 0,2--5 & \archivo{engine\_fit.cpp}, \archivo{engine\_analysis.cpp} \\
 Verificación $\chi^2$ con las huellas & \archivo{analysis.cpp} (\clase{verify}) \\
-Debye, Brillouin, A2/A3, A+/A$-$ & \archivo{MossbauerPhysics.cs} \\
+Debye, Brillouin, A2/A3, A+/A$-$ & \archivo{MossbauerPhysics.cs} (interfaz);
+  \archivo{analysis\_math.cpp} (motor) \\
+$f(T)$, IS$(T)$, $B(T)$ y campo externo del barrido & \archivo{engine\_thermal.cpp}
+  (\clase{stateAt}) \\
 Espesor equivalente $m/(\rho A)$ & \clase{MainViewModel.ThicknessUm} \\
 $v_\text{max}$ del transductor & \clase{MainViewModel.TransducerVmax} \\
 Escalado de la primera propuesta & \clase{EditorViewModel.ScaleToData} \\
@@ -621,9 +707,9 @@ Medida simulada & \archivo{ExperimentalEffects.cs} \\
 \begin{verbatim}
 cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Moss/engine/build -j
-Moss/engine/build/moss_validation          # 142 comprobaciones, 10-25 s
+Moss/engine/build/moss_validation          # 163 comprobaciones, 10-25 s
 MOSS_SPECTRA="$HOME/Documentos/Mössbauer/Espectros Mössbauer Hemozoina" \
-  Moss/engine/build/moss_validation        # 145, con los espectros reales
+  Moss/engine/build/moss_validation        # 166, con los espectros reales
 cd Moss/sim && dotnet build Moss.App -c Release
 dotnet Moss.App/bin/Release/net8.0/MossSim.dll espectro.txt --alfa-fe calibración.txt
 \end{verbatim}
@@ -631,10 +717,14 @@ dotnet Moss.App/bin/Release/net8.0/MossSim.dll espectro.txt --alfa-fe calibraci�
 
 \subsection{Qué se comprobó en esta versión}
 \begin{itemize}
-  \item \textbf{Motor}: las 142 (145) comprobaciones. Nuevas: conservación del área con la razón de
+  \item \textbf{Motor}: las 163 (166) comprobaciones. Nuevas: conservación del área con la razón de
     ensanchamientos (en $\pm200$\,mm/s, para incluir las alas lorentzianas), anchura $7\Gz$ de las
     líneas 1 y 6 con $r=7$, doblete con $r=1{,}5$, \texttt{identify} reconoce $\alpha$-Fe + hematita y
-    rechaza un doblete imposible.
+    rechaza un doblete imposible. Barrido en temperatura (16): cada temperatura es el
+    \texttt{spectrum} con $f$, IS y $B$ del modelo; $B$ y $f$ bajan al calentar y $B=0$ sobre
+    Curie; IS del sitio a $T_\text{ref}$; el área baja con $f$; campo externo en un AF (spin-flop,
+    orientado sobre $T_N$) y en un ferro ($|B_i-B_e|$, orientado); datos propios en
+    \texttt{thermal}; sin datos de cristal el espectro no cambia; en paralelo = un hilo; errores.
   \item \textbf{Interfaz sin ventana}: 40\,mg de Fe$_2$O$_3$ en 13\,mm dan 57,4\,µm; una propuesta
     con un sextete sobre $\alpha$-Fe ajusta $B = 32{,}946\pm0{,}057$\,T con $\chi^2_\nu = 0{,}944$ e
     \boton{Identificar} da $\alpha$-Fe al 100\,\%; \boton{Guardar ajuste}; la razón libre se ajusta;

@@ -59,7 +59,7 @@
         </MenuItem>
         <MenuItem Header="_Vista">
           <MenuItem Header="Espectro" Click="OnViewSpectrum" />
-          <MenuItem Header="Mössbauer 3D (en desarrollo)" Click="OnView3D" />
+          <MenuItem Header="Mössbauer 3D (temperatura)" Click="OnView3D" />
         </MenuItem>
         <MenuItem Header="A_yuda">
           <MenuItem Header="Acerca de Moss" Click="OnAbout" />
@@ -113,6 +113,7 @@
               <TextBlock Classes="label" Text="Isótopo" />
               <ComboBox ItemsSource="{Binding Isotopes}" SelectedItem="{Binding SelectedIsotope}" />
               <TextBlock Classes="help" Text="{Binding MaterialInfo}" />
+              <TextBlock Classes="help" Text="{Binding MaterialSiteInfo}" IsVisible="{Binding MaterialSiteInfo, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               <StackPanel IsVisible="{Binding IsPhysical}">
                 <TextBlock Classes="label" Text="Forma de la muestra" />
                 <ComboBox ItemsSource="{Binding SampleForms}" SelectedIndex="{Binding SampleFormIndex}" HorizontalAlignment="Stretch"
@@ -265,12 +266,21 @@
             </StackPanel>
           </Border>
 
-          <!-- Reservado para Mössbauer 3D: sus controles irán aquí (ver Layers/Moss3DLayer.cs) -->
+          <!-- Mössbauer 3D: barrido en temperatura (Layers/Moss3DLayer.cs, orden temperature_scan) -->
           <Border Classes="section" IsVisible="{Binding Is3DLayer}">
             <StackPanel>
               <TextBlock Classes="header" Text="Mössbauer 3D" />
               <TextBlock Classes="help" Margin="0"
-                         Text="En desarrollo. Esta sección tendrá los controles de la vista 3D; mientras tanto la vista recibe cada modelo calculado." />
+                         Text="Absorción frente a la velocidad y la temperatura, con la física de los controles físicos: f de Debye, Doppler de 2º orden, campo de Brillouin y campo externo. El IS del control es el de 300 K. La temperatura de los controles físicos se marca en naranja." />
+              <ItemsControl ItemsSource="{Binding ScanParameters}" />
+              <CheckBox Content="Espectros sobre la superficie" IsChecked="{Binding ShowScanSpectra}" Margin="0,6,0,0"
+                        ToolTip.Tip="Dibuja unos 24 espectros del barrido como líneas sobre la superficie" />
+              <TextBlock Classes="label" Text="Curva frente a la temperatura" />
+              <ComboBox ItemsSource="{Binding ScanCurveOptions}" SelectedIndex="{Binding ScanCurveIndex}" />
+              <Button Content="Vista inicial" Command="{Binding ResetCameraCommand}" Margin="0,8,0,0"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Devuelve la cámara a la orientación y el zoom iniciales (también con doble clic)" />
+              <TextBlock Classes="help" Text="{Binding ScanInfo}" Margin="0,6,0,0" />
             </StackPanel>
           </Border>
 
@@ -667,7 +677,15 @@
       <Grid Grid.Column="2" IsVisible="{Binding IsSimulation}">
         <ctl:SpectrumView x:Name="Spectrum" ClipToBounds="True" IsVisible="{Binding IsSpectrumLayer}"
                           Title="Espectro de transmisión" XLabel="Velocidad (mm/s)" YLabel="Intensidad transmitida" />
-        <ctl:Moss3DView x:Name="View3D" ClipToBounds="True" IsVisible="{Binding Is3DLayer}" />
+        <Grid RowDefinitions="3*,4,*" IsVisible="{Binding Is3DLayer}">
+          <Grid ClipToBounds="True" Background="#101014">
+            <ctl:Moss3DGlView x:Name="Gl3D" />
+            <ctl:Moss3DView x:Name="View3D" />
+          </Grid>
+          <GridSplitter Grid.Row="1" Background="#0E0E12" ResizeDirection="Rows" />
+          <ctl:SpectrumView Grid.Row="2" x:Name="ScanCurve" ClipToBounds="True" XLabel="Temperatura (K)"
+                            EmptyMessage="Sin barrido en temperatura" />
+        </Grid>
       </Grid>
 
       <!-- Panel derecho de la verificación: ajuste arriba, veredicto y tablas abajo -->

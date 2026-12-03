@@ -57,7 +57,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Lamb = new ParameterItem("lamb_moessbauer", "Lamb–Mössbauer f", "", 0, 1, 0.75, 0.01);
         Theta = new ParameterItem("magnetic_theta", "Campo θ", "°", 0, 180, 0, 0.1, "0.0",
             "Ángulo del campo con el haz");
-        Isomer = new ParameterItem("isomer", "Isomer shift", "mm/s", -1, 2, 0, 0.01);
+        Isomer = new ParameterItem("isomer", "Isomer shift", "mm/s", -1, 4, 0, 0.01);
         Quadrupole = new ParameterItem("quadrupole", "Cuadrupolar QS = eQV_zz/2", "mm/s", -4, 4, 0.8, 0.01, "0.00",
             "Desdoblamiento cuadrupolar con signo: el de V_zz, la componente principal del gradiente de campo eléctrico. " +
             "En un doblete de polvo el signo no se ve (las dos líneas son iguales); se ve con campo magnético (2ε), " +
@@ -132,6 +132,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         Verification ??= new VerificationViewModel(_engine, new[] { "Fe57" }, msg => StatusText = msg);
         Overlap = new OverlapViewModel(_engine, msg => StatusText = msg);
+        InitScan();
         Recalculate();
     }
 
@@ -259,6 +260,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             _materialIsotope[kv.Key] = kv.Value?["isotope"]?.GetValue<string>();
             if (kv.Value?["lamb_moessbauer"] is JsonValue lm && lm.TryGetValue<double>(out var f)) _materialLamb[kv.Key] = f;
             if (kv.Value?["density_g_cm3"] is JsonValue dn && dn.TryGetValue<double>(out var rho)) _materialDensity[kv.Key] = rho;
+            if (kv.Value?["room_site"] is JsonObject rs)
+                _materialRoomSite[kv.Key] = new RoomSite(Num(rs["isomer"]), Num(rs["quadrupole"]), Num(rs["magnetic_field"]),
+                                                         rs["fingerprint"]?.GetValue<string>() ?? "", (int)Num(rs["sites"]));
             if (kv.Value?["composition"] is JsonArray comp)
                 _materialComposition[kv.Key] = comp.Select(e => (e![0]!.GetValue<string>(), e[1]!.GetValue<double>())).ToArray();
         }
@@ -273,6 +277,41 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, IsotopeData> _isotopeData = new();
     private readonly Dictionary<string, MaterialPhysics> _materialPhysics = new();
     private readonly Dictionary<string, double> _materialLamb = new();
+    /// <summary>Sitio a temperatura ambiente de la huella del material («list», room_site).</summary>
+    private sealed record RoomSite(double Isomer, double Quadrupole, double Field, string Fingerprint, int Sites);
+    private readonly Dictionary<string, RoomSite> _materialRoomSite = new();
+
+    /// <summary>
+    /// IS y QS (= 2ε en un sextete) del material elegido, de su huella a temperatura ambiente
+    /// (data/fingerprints.txt); sin huella, 0 y 0. Con los controles de Nexus también el campo (con
+    /// los físicos lo calculan Brillouin y el campo externo). Sin esto, IS y QS se quedaban en los
+    /// valores por defecto (0 y 0,8 mm/s) con cualquier material, como en el original, y el α-Fe
+    /// salía con las líneas 1-6 y 3-4 separadas 2ε = 0,8 mm/s.
+    /// </summary>
+    private void ApplyMaterialSite()
+    {
+        if (SelectedMaterial == null) return;
+        bool s = _suppress;
+        _suppress = true;
+        if (_materialRoomSite.TryGetValue(SelectedMaterial, out var r))
+        {
+            Isomer.Value = Math.Clamp(r.Isomer, Isomer.Minimum, Isomer.Maximum);
+            Quadrupole.Value = Math.Clamp(r.Quadrupole, Quadrupole.Minimum, Quadrupole.Maximum);
+            if (!IsPhysical) Field.Value = Math.Clamp(r.Field, Field.Minimum, Field.Maximum);
+            MaterialSiteInfo = r.Sites > 1
+                ? $"IS y QS de la huella «{r.Fingerprint}» (295 K, sitio 1 de {r.Sites})"
+                : $"IS y QS de la huella «{r.Fingerprint}» (295 K)";
+        }
+        else
+        {
+            Isomer.Value = 0;
+            Quadrupole.Value = 0;
+            MaterialSiteInfo = "Sin huella en la biblioteca: IS y QS a 0";
+        }
+        _suppress = s;
+    }
+
+    [ObservableProperty] private string _materialSiteInfo = "";
     private readonly Dictionary<string, double> _materialDensity = new();
     private readonly Dictionary<string, (string Element, double Count)[]> _materialComposition = new();
     private readonly Dictionary<string, double> _atomicWeight = new();
@@ -343,6 +382,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         UpdateMaterialInfo();
         LoadPhysicsOfSelection();
+        if (!_suppress) ApplyMaterialSite();
         ParametersChanged();
     }
 
@@ -402,6 +442,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsNexus));
         UpdateSampleControls();
         LockY = false;
+        if (IsPhysical) ApplyMaterialSite();
         ParametersChanged();
     }
 
@@ -413,6 +454,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Isotropic = true;
         if (IsPhysical) Physical.Reset();
         _suppress = false;
+        if (IsPhysical) ApplyMaterialSite();
         ParametersChanged();
     }
 
@@ -505,6 +547,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         _controller.Submit(BuildRequest());
+        Update3D();
     }
 
     /// <summary>La petición <c>spectrum</c> de los controles actuales (docs/protocolo.md).</summary>
@@ -748,6 +791,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(IsSpectrumLayer));
         OnPropertyChanged(nameof(Is3DLayer));
+        Update3D();
         PlotChanged?.Invoke();
     }
 
@@ -868,6 +912,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _controller?.Dispose();
+        _scanController?.Dispose();
         Verification?.Editor.Dispose();
         // El motor puede estar calculando en otro hilo: se deja que el proceso lo libere al salir
     }

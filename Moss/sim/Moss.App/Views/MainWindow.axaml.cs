@@ -15,6 +15,13 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Spectrum.Rendered += ms => _vm?.ReportRenderTime(ms);
+        View3D.CameraChanged += () => Gl3D.RequestNextFrameRendering();
+        Gl3D.GlInitialized += (ok, info) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            View3D.GlError = ok ? null : "OpenGL no está disponible: " + info;
+            if (_vm != null) _vm.StatusText = ok ? "OpenGL: " + info : "OpenGL no está disponible: " + info;
+            View3D.InvalidateVisual();
+        });
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.F5), Command = new Relay(() => _vm?.GenerateCommand.Execute(null)) });
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.S, KeyModifiers.Control), Command = new Relay(() => OnSave(null, null!)) });
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.O, KeyModifiers.Control), Command = new Relay(() => OnLoadExperimental(null, null!)) });
@@ -36,6 +43,7 @@ public partial class MainWindow : Window
         _vm.PlotChanged += UpdatePlot;
         _vm.PropertyChanged += OnVmChanged;
         View3D.Layer = _vm.Moss3DLayer;
+        Gl3D.Layer = _vm.Moss3DLayer;
         _vm.Verification.PlotChanged += UpdateVerifyPlot;
         _vm.Overlap.PlotChanged += UpdateOverlapPlot;
         UpdatePlot();
@@ -55,12 +63,23 @@ public partial class MainWindow : Window
     private void UpdatePlot()
     {
         if (_vm == null) return;
-        if (_vm.Is3DLayer) { View3D.InvalidateVisual(); return; }
+        if (_vm.Is3DLayer) { Update3DView(); return; }
         var (series, xLabel, range) = _vm.CurrentPlot();
         Spectrum.XLabel = xLabel;
         Spectrum.FixedX = range;
         if (!_vm.LockY) Spectrum.FixedY = null;
         Spectrum.Series = series;   // InvalidateVisual: Avalonia dibuja en el siguiente cuadro
+    }
+
+    private void Update3DView()
+    {
+        if (_vm == null) return;
+        View3D.Info = _vm.ScanInfo;
+        View3D.InvalidateVisual();
+        Gl3D.RequestNextFrameRendering();
+        var (series, yLabel) = _vm.CurrentScanCurve();
+        ScanCurve.YLabel = yLabel;
+        ScanCurve.Series = series;
     }
 
     private void UpdateVerifyPlot()

@@ -203,6 +203,30 @@ public sealed partial class PhysicalControls : ObservableObject
     public PhysicalState State() =>
         new(InternalField, EffectiveField, IsOriented, IsIsotropic, Theta, Beta, Lamb, DopplerShift);
 
+    /// <summary>
+    /// Bloque <c>thermal</c> de <c>temperature_scan</c> (Mössbauer 3D): el cristal de estos controles,
+    /// para que el motor calcule f, el Doppler de segundo orden y el campo interno a cada temperatura
+    /// con las mismas fórmulas que <see cref="State"/>. <c>oriented_beta</c> es la β del EFG que se usa
+    /// cuando el campo externo orienta la muestra.
+    /// </summary>
+    public System.Text.Json.Nodes.JsonObject ThermalBlock() => new()
+    {
+        ["debye"] = DebyeValue,
+        ["spin"] = Spin,
+        ["order_temperature"] = OrderValue,
+        ["field_0K"] = Field0KValue,
+        ["order"] = Antiferro ? "AF" : "F",
+        ["oriented_beta"] = MossbauerPhysics.DoubletAngle(DoubletRatio.Value) + _sampleAngle,
+    };
+
+    /// <summary>La orientación del sitio sin campo externo que la oriente: polvo o la textura de A2/A3 y A+/A−.</summary>
+    public (bool Isotropic, double Theta, double Beta) UnorientedTexture() => _powderChosen
+        ? (true, 0.0, 0.0)
+        : (false, MossbauerPhysics.SextetAngle(SextetRatio.Value) + _sampleAngle,
+           MossbauerPhysics.DoubletAngle(DoubletRatio.Value) + _sampleAngle);
+
+    public double ReferenceTemperatureK => ReferenceTemperature;
+
     private void OnItemChanged(ParameterItem item)
     {
         if (_updating || _loading) return;

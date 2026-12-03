@@ -214,7 +214,11 @@ MaterialPhysics MaterialPhysics::load(const std::string& path) {
     MaterialPhysics m;
     const Json doc = Json::parseFile(path);
     for (const auto& [k, v] : doc["debye"].asObject()) m.debye[k] = v.asNumber();
-    for (const auto& [k, v] : doc["magnetism"].asObject()) m.magnetism[k] = {v["spin"].asNumber(), v["order"].asNumber()};
+    for (const auto& [k, v] : doc["magnetism"].asObject()) {
+        m.magnetism[k] = {v["spin"].asNumber(), v["order"].asNumber()};
+        m.magnets[k] = {v["spin"].asNumber(), v["order"].asNumber(), v.number("field_0K", 0.0),
+                        v.string("type", "F") == "AF"};
+    }
     return m;
 }
 

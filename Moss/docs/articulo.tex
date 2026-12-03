@@ -1,0 +1,807 @@
+% Artículo sobre Moss (simulador y analizador de espectroscopía Mössbauer de Engenie)
+% Compilar con pdfLaTeX, dos veces (referencias cruzadas):
+%   pdflatex articulo.tex && pdflatex articulo.tex
+% Las figuras están en figuras/ (capturas de Moss.App y del Interactive_Moss original).
+\documentclass[10pt,a4paper,twoside,twocolumn]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{babel}
+\babelprovide[import,main,hyphenrules=spanish nohyphenation]{spanish}
+
+\usepackage[a4paper,top=2.2cm,bottom=2.4cm,inner=2.2cm,outer=2.2cm,columnsep=0.7cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{microtype}
+\usepackage[font=small,labelfont=bf,labelsep=period]{caption}
+\usepackage{subcaption}
+\usepackage{authblk}
+\renewcommand\Authand{ y }\renewcommand\Authands{ y }
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{cite}
+\usepackage[hyphens]{url}
+\usepackage[colorlinks,linkcolor=black,citecolor=teal!70!black,urlcolor=teal!70!black]{hyperref}
+
+\definecolor{acento}{RGB}{200,55,45}
+\titleformat{\section}{\normalfont\large\bfseries\color{acento}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.6ex plus .4ex}{0.8ex}
+\titlespacing*{\subsection}{0pt}{1.2ex plus .3ex}{0.5ex}
+
+\renewcommand{\topfraction}{0.9}\renewcommand{\dbltopfraction}{0.95}
+\renewcommand{\bottomfraction}{0.8}\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}\renewcommand{\dblfloatpagefraction}{0.8}
+\setcounter{topnumber}{3}\setcounter{dbltopnumber}{3}\setcounter{totalnumber}{5}
+\setlist{itemsep=1pt,topsep=3pt,leftmargin=1.2em}
+\setlength{\emergencystretch}{3em}
+\newcommand{\archivo}[1]{\texttt{\hyphenchar\font=`\-\relax #1}}
+\newcommand{\iso}[2]{$^{#1}$#2}
+\newcommand{\boton}[1]{«\textsf{#1}»}
+\newcommand{\Tr}{\operatorname{Tr}}
+\newcommand{\ee}{\mathrm{e}}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\small\itshape García Gil y Claude}
+\fancyhead[RO]{\small\itshape Moss: espectroscopía Mössbauer interactiva, del espectro al material}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\title{\vspace{-1.2cm}\textbf{Moss: un entorno nativo y en tiempo real para simular, analizar e
+  identificar espectros Mössbauer, con una tercera dimensión en temperatura}}
+\author[1]{Juan José García Gil\thanks{Autor principal y de correspondencia.}}
+\author[2]{Claude (Opus 5.5)}
+\affil[1]{Proyecto Engenie}
+\affil[2]{Anthropic; modelo de inteligencia artificial, a través de Claude Code}
+\date{3 de diciembre de 2026}
+
+\begin{document}
+\twocolumn[
+\begin{@twocolumnfalse}
+\maketitle
+\thispagestyle{empty}
+\begin{abstract}
+\noindent La espectroscopía Mössbauer mide con una resolución de una parte en $10^{12}$ el entorno
+químico y magnético de un núcleo, pero su análisis sigue dependiendo de programas lentos de
+arrancar, difíciles de instalar o cerrados. Presentamos \textbf{Moss}, un entorno completo
+para simular, ajustar e identificar espectros Mössbauer, que sustituye al programa
+Interactive\_Moss (Java + Python + Nexus). Moss se compone de un motor propio en C++17, sin
+dependencias externas, que resuelve el transporte coherente de la radiación en muestras gruesas de
+varias capas para 24 isótopos, y de una interfaz de escritorio en C\# (Avalonia) que usa el motor
+en el mismo proceso. El motor reproduce 29 espectros de referencia de Nexus~2.0 con una diferencia
+máxima de $2\cdot10^{-5}$ y los 25 análisis de espectros del programa original con menos de
+$0{,}007\sigma$ en cada parámetro; en total, 163 comprobaciones automáticas. La interfaz recalcula el
+espectro mientras se arrastra un control (unos 56 espectros por segundo, latencia mediana de 9 a
+22\,ms, frente a 0,7\,s por espectro del original), calibra y descompone un espectro real en
+0,06--0,2\,s, lo compara con una biblioteca de huellas de materiales, permite al usuario proponer
+sus propias componentes y las identifica, y muestra los residuos en tiempo real. Como novedad,
+la vista \emph{Mössbauer 3D} representa la superficie de absorción $I(v,T)$ en OpenGL a partir de
+la física del cristal (Debye, Doppler de segundo orden, Brillouin y campo externo): cien espectros
+en unos 0,1\,s. Ilustramos su uso con hematita, magnetita, $\alpha$-Fe y espectros reales de
+$\beta$-hematina (hemozoína sintética).
+\end{abstract}
+
+\noindent\textbf{Palabras clave:} espectroscopía Mössbauer; simulación de espectros; ajuste no
+lineal; identificación de fases; software científico; C++; visualización 3D; hemozoína.
+
+\vspace{0.6em}
+\hrule
+\vspace{1.2em}
+\end{@twocolumnfalse}
+]
+
+% =====================================================================
+\section{Introducción}
+
+El efecto Mössbauer, la absorción resonante sin retroceso de rayos gamma por núcleos ligados a un
+sólido~\cite{mossbauer,lamb}, convierte la línea nuclear del \iso{57}{Fe} (14,4\,keV, anchura
+natural de 4,7\,neV) en una sonda capaz de distinguir estados de oxidación, entornos de
+coordinación y orden magnético~\cite{greenwood,gutlich}. Un espectro se mide moviendo la fuente
+para barrer la energía por efecto Doppler, y su interpretación pasa por tres preguntas: qué
+espectro produciría un material dado, qué parámetros hiperfinos describen el medido y a qué
+material o mezcla corresponde.
+
+Los programas de análisis más extendidos (Recoil~\cite{recoil}, MossWinn~\cite{mosswinn},
+Normos~\cite{normos}) ajustan sumas de lorentzianas o de perfiles de Voigt, a menudo en la
+aproximación de absorbente fino; los de dispersión nuclear coherente, como CONUSS~\cite{conuss} o
+Nexus~\cite{nexus}, resuelven la física completa de muestras gruesas y orientadas, pero se
+manejan desde guiones y no están pensados para explorar un espectro de forma interactiva.
+Interactive\_Moss nació para cubrir ese hueco: una interfaz en Java Swing que lanzaba guiones de
+Python con Nexus para cada cálculo. Funcionaba, pero cada pulsación arrancaba un intérprete de
+Python y cargaba Nexus (0,7\,s; 1,6\,s en la versión empaquetada), la instalación ocupaba 258\,MB
+y la exploración en tiempo real quedaba confinada a una ventana aparte en Tkinter.
+
+Este artículo presenta \textbf{Moss}, su sustituto. Las decisiones de diseño fueron:
+\begin{enumerate}
+\item \textbf{física propia} en C++17 en lugar de enlazar Nexus (licencia GPL-3, dependencias de
+  ceres, pagmo2, TBB, glog, nlopt y Eigen a través de SWIG~\cite{swig}); Nexus se conserva
+  solo como referencia de validación;
+\item un \textbf{protocolo JSON}~\cite{rfc8259} único, servido por un ejecutable de línea de
+  órdenes y por una biblioteca compartida con API C;
+\item una \textbf{interfaz nativa} en C\# con Avalonia~\cite{avalonia}, en una sola ventana, que
+  usa el motor en el mismo proceso;
+\item \textbf{ninguna pérdida funcional} respecto al original, comprobada caso por caso.
+\end{enumerate}
+Las secciones siguientes describen la física y la arquitectura (secc.~\ref{sec:fisica} y
+\ref{sec:arquitectura}), recorren el programa con capturas reales
+(secc.~\ref{sec:simulacion}--\ref{sec:verificacion}), resumen la validación y el rendimiento
+(secc.~\ref{sec:validacion}) y lo contrastan con Interactive\_Moss (secc.~\ref{sec:contraste}).
+
+% =====================================================================
+\section{Modelo físico}
+\label{sec:fisica}
+
+\subsection{Hamiltoniano hiperfino y líneas}
+Para cada estado nuclear de espín $I$ y factor $g$, el motor diagonaliza
+\begin{multline}
+H=-g\mu_N\,\mathbf B\cdot\mathbf I\\
++\frac{eQ}{6I(2I-1)}\sum_{ij}V_{ij}\Big[\tfrac32(I_iI_j+I_jI_i)-\delta_{ij}I^2\Big],
+\end{multline}
+con el gradiente de campo eléctrico en su marco principal girado al del haz,
+$V=R\,D\,R^{\mathsf T}$, $R=R_z(\gamma)R_y(\beta)R_z(\alpha)$, por el método de
+Jacobi~\cite{golub}. Las amplitudes de transición se construyen con coeficientes de
+Clebsch--Gordan (fórmula de Racah~\cite{racah}) para cada multipolo, con mezcla M1/E2 y el término
+de interferencia de las transiciones E1. Cada línea lleva una matriz de polarización
+$2\times2$; en polvo se usa el promedio exacto sobre orientaciones.
+
+\subsection{Transmisión de una muestra gruesa}
+Cada capa tiene una amplitud de dispersión hacia delante $F(x)$, suma de las líneas de sus sitios
+ponderadas por la sección eficaz $\sigma_0$, la densidad de núcleos resonantes, el espesor y el
+factor de Lamb--Mössbauer $f$. El campo transmitido es el producto de exponenciales matriciales
+exactas,
+\begin{gather}
+T=\prod_{\text{capas}}\exp(-F),\\
+I_{\text{muestra}}(x)=\tfrac12\Tr(TT^\dagger)\,\ee^{-\mu d},
+\end{gather}
+que incluye la saturación de muestras gruesas~\cite{margulis,hannon} y la polarización en
+muestras orientadas. La atenuación electrónica $\mu$ procede de los factores atómicos de
+Henke~\cite{henke} y, por encima de 30\,keV, de Klein--Nishina~\cite{klein} más el fotoefecto.
+La medida es la convolución con la línea de la fuente,
+$I(v)=\int L(x-v)\,I_{\text{muestra}}(x)\,dx$, calculada en una rejilla interna independiente de los
+canales, con colas analíticas y con FFT~\cite{cooley} cuando la suma directa sería lenta. Las anchuras
+se expresan en múltiplos de la natural $\Gamma_0=\hbar/\tau$, calculada con las constantes
+CODATA~\cite{codata}; ninguna línea puede ser más estrecha que $\Gamma_0$. El transductor puede
+moverse con onda lineal, triangular, sinusoidal o cuadrada, con el plegado correspondiente.
+
+\subsection{Física del cristal y temperatura}
+Los controles físicos traducen magnitudes de laboratorio en parámetros hiperfinos: el factor $f(T)$
+y el desplazamiento Doppler de segundo orden con el modelo de Debye~\cite{debye,pound,josephson},
+el campo hiperfino $B(T)$ con la función de Brillouin en campo medio~\cite{weiss,brillouin,blundell}
+o la forma de Kuz'min~\cite{kuzmin}, y la combinación con un campo externo según el orden magnético
+(ferro: $|B_i-B_e|$; antiferro: $\sqrt{B_i^2+B_e^2}$, con la muestra orientada por el campo solo si
+no hay orden antiferromagnético). La orden \texttt{temperature\_scan} aplica esta física a cada
+temperatura y devuelve la superficie $I(v,T)$ entera en una sola petición, calculada en paralelo
+(secc.~\ref{sec:3d}).
+
+\subsection{Ajuste y análisis}
+El ajuste es un Levenberg--Marquardt~\cite{levenberg,marquardt} propio, con límites por conjunto
+activo, jacobiano en paralelo, criterio de parada por distancia estimada al mínimo como
+MIGRAD~\cite{minuit}, restricciones lineales entre parámetros y covarianza por pseudoinversa. El
+análisis de espectros experimentales calibra la escala de velocidades con un espectro de
+$\alpha$-Fe, descompone el espectro en singletes, dobletes y sextetes con o sin distribución
+(perfil de Voigt por la función de Faddeeva de Weideman~\cite{weideman}), elige el número de
+componentes por BIC~\cite{schwarz} y prueba cada material de una biblioteca de huellas, revisada
+con el \emph{Mössbauer Mineral Handbook}~\cite{stevens}, con una prueba $\chi^2$ que deja libres la
+escala, la referencia del desplazamiento isomérico y la temperatura cuando no se conocen.
+
+% =====================================================================
+\section{Arquitectura}
+\label{sec:arquitectura}
+
+Moss tiene tres capas (fig.~\ref{fig:capas}). El \textbf{núcleo} \texttt{moss\_core} (unas
+8\,800 líneas de C++17, compilado con CMake~\cite{cmake}) no usa ninguna biblioteca externa: lleva
+su propio lector JSON, álgebra compleja, FFT, optimizador y las funciones especiales que el original
+tomaba de SciPy~\cite{scipy}. Sobre él hay un ejecutable de línea de órdenes
+(\texttt{moss\_cli}, una petición JSON por línea), la biblioteca compartida \texttt{libmossengine}
+(1,5\,MB; siete funciones C, segura entre hilos) y el programa de validación. Los datos nucleares
+y de materiales (24 isótopos, 83 materiales, 57 elementos; 100\,kB en JSON) se exportaron una vez
+de Nexus y son datos, no código. La \textbf{interfaz} \texttt{Moss.App} (unas 8\,100 líneas de C\# y
+XAML, .NET~8~\cite{dotnet}, patrón MVVM~\cite{mvvm}) llama al motor por P/Invoke a través del
+\emph{binding} \texttt{Moss.Interop}; la superficie 3D se dibuja con OpenGL~4.6~\cite{opengl}.
+
+\begin{figure}[H]
+\centering\small
+\setlength{\fboxsep}{5pt}
+\fbox{\parbox{0.9\linewidth}{\centering
+\textbf{Moss.App} (C\#, Avalonia, OpenGL): Simulación · Mössbauer 3D · Verificación · Solapamiento\\[2pt]
+$\big\downarrow$ \texttt{MossEngine.Request(json)} \quad (mismo proceso, otro hilo)\\[2pt]
+\textbf{libmossengine} / \textbf{moss\_cli} (API C, JSON)\\[2pt]
+$\big\downarrow$\\[2pt]
+\textbf{moss\_core} (C++17): modelo directo · \texttt{fit} · \texttt{session\_*} ·
+\texttt{prepare/analyze/refine/compare/identify} · \texttt{temperature\_scan}}}
+\caption{Capas de Moss. Todo el cálculo está en el motor; la interfaz solo traduce los controles
+físicos a parámetros hiperfinos, como hacía el original.}
+\label{fig:capas}
+\end{figure}
+
+El protocolo tiene veinte órdenes: \texttt{spectrum} (el modelo directo), \texttt{fit},
+\texttt{prepare}, \texttt{analyze}, \texttt{refine}, \texttt{compare}, \texttt{identify},
+\texttt{temperature\_scan} y las diez órdenes \texttt{session\_*} del editor de componentes, que
+guardan un modelo con estado entre peticiones y aplican cada cambio de forma atómica. Los parámetros
+libres se señalan con punteros JSON~\cite{rfc6901} dentro de la propia petición, de modo que
+cualquier magnitud del modelo puede ajustarse o ligarse a otra sin código adicional.
+
+% =====================================================================
+\section{Simulación en tiempo real}
+\label{sec:simulacion}
+
+La pestaña \emph{Simulación} reúne a la izquierda la muestra, la velocidad y los parámetros, y a
+la derecha el espectro. Con \boton{Actualización en vivo}, cada movimiento de un deslizador
+recalcula el espectro en otro hilo; si llegan cambios mientras el motor calcula, solo se atiende el
+último, de modo que la interfaz nunca se bloquea. La figura~\ref{fig:sim} muestra el mismo material
+con los dos modos de control: los \emph{controles de Nexus}, que dan los parámetros hiperfinos
+directamente (aquí, un campo de 10\,T con cuadrupolo, el valor por defecto heredado del original),
+y los \emph{controles físicos}, en los que el usuario fija la temperatura, el campo externo y los
+datos del cristal, y Moss deduce el campo de 52,5\,T, $f=0{,}793$ y el desplazamiento Doppler de la
+hematita a 300\,K. El desplazamiento isomérico (0,38\,mm/s) y el cuadrupolar ($2\varepsilon=-0{,}21$\,mm/s)
+los toma, al elegir el material, de su huella en la biblioteca. Cada espectro tarda de 5 a 10\,ms.
+
+\begin{figure*}[t]
+\centering
+\begin{subfigure}{0.495\textwidth}
+  \includegraphics[width=\linewidth]{figuras/moss_simulacion_nexus.png}
+  \caption{Controles de Nexus: Fe$_2$O$_3$ con 10\,T y QS 0,8\,mm/s.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.495\textwidth}
+  \includegraphics[width=\linewidth]{figuras/moss_simulacion_fisica.png}
+  \caption{Controles físicos: hematita a 300\,K sin campo externo; IS y $2\varepsilon$ de su huella.}
+\end{subfigure}
+\caption{Pestaña \emph{Simulación} de Moss. El espectro sigue a los controles mientras se
+arrastran (barra de estado: 256 puntos en 9,6\,ms).}
+\label{fig:sim}
+\end{figure*}
+
+\paragraph{Medida simulada y ajuste.} La sección \emph{Efectos experimentales} convierte el
+espectro ideal en una medida realista: cuentas de Poisson con fondo, ruido instrumental,
+dispersión entre canales, deriva, no linealidad del transductor y efecto geométrico, con una
+semilla fija para que el resultado sea reproducible. \boton{Realizar ajuste} ajusta después el
+desplazamiento isomérico, el campo, el cuadrupolo y el ensanchamiento sobre esa medida. La
+figura~\ref{fig:medida} es un ejemplo con intención didáctica: con una no linealidad
+$c=2\cdot10^{-4}\,(\text{mm/s})^{-2}$ que el modelo no incluye, el campo ajustado sale
+$51{,}95\pm0{,}02$\,T en lugar de los 52,55\,T puestos, y $\chi^2_\nu=83{,}7$ avisa de que algo no
+se ha modelado; el IS y el cuadrupolar, en cambio, salen cerca de lo puesto (0,372 frente a 0,380\,mm/s y
+$-0{,}218$ frente a $-0{,}210$\,mm/s). El ajuste tarda 99\,ms. Es una forma rápida de ver cómo un defecto del
+espectrómetro sesga los parámetros, y de cuánto.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figuras/moss_medida_ajuste.png}
+\caption{Medida simulada de hematita enriquecida (puntos), espectro ideal (gris) y ajuste
+(azul). A la izquierda, los efectos experimentales y el resultado del ajuste con su sesgo.}
+\label{fig:medida}
+\end{figure}
+
+% =====================================================================
+\section{Mössbauer 3D: la temperatura como tercera dimensión}
+\label{sec:3d}
+
+Un espectro Mössbauer es una foto a una temperatura; la física interesante (transiciones de
+orden magnético, ablandamiento de la red, cambios de orientación del espín) aparece al recorrerla.
+La vista \emph{Mössbauer 3D} representa la absorción $1-I/I_\infty$ frente a la velocidad y a la
+temperatura (fig.~\ref{fig:3d}), con una escala de color viridis~\cite{viridis}, iluminación, unos
+24 espectros superpuestos en cascada y, en naranja, el corte a la temperatura de los controles.
+Debajo, una curva frente a $T$: área o profundidad de absorción, $f$, campo hiperfino (en el núcleo
+e interno) o desplazamiento isomérico.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figuras/moss_3d_hematita.png}
+\caption{Vista \emph{Mössbauer 3D} de la hematita entre 4 y 1100\,K (100 temperaturas $\times$
+256 velocidades, 88\,ms de motor). El sextete se cierra al calentar y colapsa en un doblete
+cuadrupolar en la temperatura de Néel ($T_N=956$\,K); la curva inferior muestra el campo hiperfino
+$B(T)$ de Brillouin con $S=5/2$ y $B(0)=54{,}2$\,T. La superficie se gira con el ratón; mover la
+temperatura de los controles solo desplaza el corte naranja, sin recalcular.}
+\label{fig:3d}
+\end{figure*}
+
+La figura~\ref{fig:3d8T} muestra la misma muestra con un campo externo de 8\,T perpendicular al
+haz. Por debajo de $T_N$, el campo en el núcleo es $\sqrt{B_i^2+B_e^2}$, apenas mayor que el
+interno; por encima, el paramagneto ya no tiene campo propio y el núcleo ve solo los 8\,T externos:
+el sextete no colapsa en un doblete, sino en un sextete estrecho y orientado. Es exactamente la
+clase de comportamiento que cuesta imaginar a partir de espectros sueltos y que la superficie hace
+evidente de un vistazo.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figuras/moss_3d_hematita_8T.png}
+\caption{Hematita con 8\,T a 90° del haz. Sobre $T_N$ el campo en el núcleo (línea azul) se
+queda en 8\,T mientras el interno (discontinua) se anula.}
+\label{fig:3d8T}
+\end{figure}
+
+Cada fila de la superficie es, por construcción, una petición \texttt{spectrum} con $f$, IS y campo
+sustituidos; se comprobó que coincide con el espectro 2D de la interfaz a esa temperatura con una
+diferencia máxima de $10^{-15}$ en seis casos (hematita en polvo y con campo, $\alpha$-Fe orientado,
+magnetita con textura y razón de anchuras, SnO$_2$). Cien temperaturas de 512 canales se calculan
+en 0,1--0,2\,s, lo que permite cambiar el intervalo, el número de temperaturas o el campo y ver la
+nueva superficie casi al instante.
+
+% =====================================================================
+\section{Verificación de espectros experimentales}
+\label{sec:verificacion}
+
+La pestaña \emph{Verificación} recibe un espectro medido (una columna de cuentas por canal o pares
+velocidad--cuentas) y lo lleva hasta un material. El flujo es: calibrar, descomponer y verificar con
+la biblioteca; refinar con el modelo completo; comparar candidatos; y, si nada encaja, proponer
+componentes propias. Bajo el espectro, una gráfica de residuos $(N-\text{ajuste})/\sigma$ con
+bandas de $\pm2\sigma$, $\chi^2_\nu$ y el porcentaje de puntos dentro sigue en todo momento al
+modelo que se está viendo.
+
+\subsection{Un patrón: $\alpha$-Fe}
+La figura~\ref{fig:alfafe} es el espectro de calibración de $\alpha$-Fe del laboratorio (512
+canales, plegado por simetría). \boton{Calibrar} encuentra un único sextete con
+$B=32{,}99\pm0{,}06$\,T, IS $=-0{,}011\pm0{,}069$\,mm/s y anchura $0{,}242\pm0{,}017$\,mm/s, lo
+identifica como $\alpha$-Fe con probabilidad del 100\,\% (el permalloy queda segundo, con el 12\,\%)
+y deja residuos sin estructura ($\chi^2_\nu=0{,}893$, 98\,\% dentro de $\pm2\sigma$). Todo en
+64\,ms; el refinamiento con el modelo completo, en 102\,ms.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figuras/moss_verif_alfafe.png}
+\caption{Verificación de un espectro real de $\alpha$-Fe: descomposición (arriba), residuos
+(centro), veredicto, candidatos de la biblioteca ordenados por probabilidad y componentes con sus
+errores (abajo).}
+\label{fig:alfafe}
+\end{figure*}
+
+\subsection{Un caso abierto: $\beta$-hematina}
+La $\beta$-hematina es el análogo sintético de la hemozoína, el pigmento en el que el parásito de
+la malaria cristaliza el hemo~\cite{pagola}. No está en la biblioteca, y el programa lo dice
+(fig.~\ref{fig:bhem}): la descomposición automática describe el espectro con dos singletes
+($\chi^2_\nu=0{,}805$, 97\,\% dentro de $\pm2\sigma$), pero ningún material de \iso{57}{Fe} encaja,
+y Moss no fuerza una asignación.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figuras/moss_verif_bhematina.png}
+\caption{Espectro real de $\beta$-hematina en medio oleoso a temperatura ambiente, calibrado con el
+$\alpha$-Fe de la fig.~\ref{fig:alfafe}. Veredicto: no coincide con ninguno de los 8 materiales de
+\iso{57}{Fe} de la biblioteca.}
+\label{fig:bhem}
+\end{figure*}
+
+Aquí entra \emph{Libertad total}. \boton{Proponer} abre el editor sin componentes sobre el espectro
+calibrado; el usuario añade la que su química sugiere, un doblete, y lo mueve con los deslizadores
+mientras los residuos le indican dónde sobra o falta absorción (fig.~\ref{fig:libre}a,
+$\chi^2_\nu=35{,}3$). Al marcar como libres el desplazamiento isomérico, el cuadrupolo, el
+ensanchamiento, la razón de ensanchamientos y el espesor, \boton{Ajustar libres} converge a
+IS $=0{,}347\pm0{,}016$\,mm/s, QS $=0{,}675\pm0{,}030$\,mm/s y una razón de anchuras de
+$3{,}81\pm0{,}15$, con $\chi^2_\nu=0{,}881$ y residuos planos (fig.~\ref{fig:libre}b). Esos valores
+son los de un hierro(III) de alto espín~\cite{gutlich}, y la fuerte asimetría de anchuras queda
+cuantificada para su interpretación (relajación, textura u otra causa: Moss la mide, no la
+interpreta). \boton{Identificar} pasa la propuesta por la misma prueba que la descomposición y
+confirma que ningún material de la biblioteca la explica; \boton{Añadir a la biblioteca} la
+guardaría como huella nueva, de modo que el siguiente espectro de $\beta$-hematina se reconocería
+solo.
+
+\begin{figure*}[t]
+\centering
+\begin{subfigure}{0.40\textwidth}
+  \includegraphics[width=\linewidth]{figuras/moss_libre_inicio.png}
+  \caption{Doblete añadido a mano: $\chi^2_\nu=35{,}3$.}
+\end{subfigure}\hfill
+\begin{subfigure}{0.585\textwidth}
+  \includegraphics[width=\linewidth]{figuras/moss_libre_ajuste.png}
+  \caption{Tras \boton{Ajustar libres}: $\chi^2_\nu=0{,}881$, 96\,\% dentro de $\pm2\sigma$.}
+\end{subfigure}
+\caption{\emph{Libertad total} sobre la $\beta$-hematina. Los residuos (centro) se actualizan en
+tiempo real mientras se mueven los controles del editor (izquierda); el motor tarda unos 10\,ms por
+cambio.}
+\label{fig:libre}
+\end{figure*}
+
+\subsection{Mezclas de fases}
+La pestaña \emph{Solapamiento} combina fases de la simulación en una muestra de varias capas con sus
+fracciones de volumen (fig.~\ref{fig:solap}), y da el total, cada fase sola, sus áreas y la
+profundidad máxima. Como el cálculo es el de una muestra gruesa, el área total puede ser menor
+que la suma de las áreas de las fases cuando líneas de fases distintas coinciden y se saturan; Moss
+lo indica con el cociente área total / $\Sigma$ fases (0,999 en este ejemplo). Con mezclas
+sintéticas de $\alpha$-Fe y hematita, el refinamiento recupera la fracción de hierro en cada fase
+(37\,\% frente al 36\,\% real).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figuras/moss_solapamiento.png}
+\caption{Solapamiento de hematita y magnetita al 50\,\% en volumen (5\,µm en total): total (blanco)
+y cada fase (azul y verde), con la tabla de parámetros, áreas y profundidades. Calculado en 23\,ms.}
+\label{fig:solap}
+\end{figure*}
+
+\begin{table*}[t]
+\centering\small
+\caption{Tiempos en el mismo portátil (Intel Core i5-1235U, Linux). Interactive\_Moss: mediciones
+de su informe técnico; Moss: barra de estado y modo \texttt{--bench}.}
+\label{tab:tiempos}
+\begin{tabularx}{\textwidth}{@{}Xcc@{}}
+\toprule
+Acción & Interactive\_Moss & Moss \\
+\midrule
+Generar un espectro (512 canales) & 0,69\,s (1,6\,s empaq.) & 5--10\,ms \\
+Mover un control con el espectro en vivo & 75\,ms (Tkinter) & 9--22\,ms \\
+Espectros por segundo al arrastrar & $\approx13$ & $\approx56$ \\
+Calibrar y descomponer & 0,6--3\,s & 0,06--0,9\,s \\
+Refinar con el modelo completo & 2--5\,s & 0,1--3\,s \\
+Abrir el editor de componentes & 4--10\,s & inmediato \\
+Mover un control del editor & 4--11\,ms & 8--30\,ms \\
+Solapar dos fases & 0,7\,s & 20--30\,ms \\
+Superficie $I(v,T)$, 100 temperaturas & --- & 0,08--0,2\,s \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\begin{subfigure}{0.56\textwidth}
+  \includegraphics[width=\linewidth]{figuras/java_simulacion.png}
+  \caption{Ventana de simulación (Java Swing).}
+\end{subfigure}\hfill
+\begin{subfigure}{0.42\textwidth}
+  \includegraphics[width=\linewidth]{figuras/java_interactive.png}
+  \caption{Ventana \emph{Interactive} (Python, Tkinter y Matplotlib).}
+\end{subfigure}
+\caption{Interactive\_Moss con el mismo material de la fig.~\ref{fig:sim}a. Cada
+\boton{Generar espectro} lanza un proceso de Python que carga Nexus; la exploración en tiempo real
+y la medida simulada viven en una segunda ventana con su propio motor.}
+\label{fig:java}
+\end{figure*}
+
+\begin{table*}[t]
+\centering\small
+\caption{Interactive\_Moss frente a Moss.}
+\label{tab:contraste}
+\begin{tabularx}{\textwidth}{@{}p{3.1cm}XX@{}}
+\toprule
+ & Interactive\_Moss & Moss \\
+\midrule
+Motor & Python + Nexus (C++ por SWIG), un proceso nuevo por cálculo & C++17 propio, sin dependencias, en el mismo proceso que la interfaz \\
+Interfaz & Java Swing (escritorio con ventanas internas) + Tkinter/Matplotlib & C\# + Avalonia, una sola ventana con pestañas, tema oscuro, OpenGL \\
+Física & La de Nexus; controles físicos en Java & Propia, validada contra Nexus ($2\cdot10^{-5}$); controles físicos portados ($3\cdot10^{-13}$) \\
+Instalación & .deb 87\,MB, .exe 102\,MB; 258\,MB instalado & Biblioteca de 1,5\,MB + 100\,kB de datos + la aplicación .NET \\
+Memoria por cálculo & $\approx194$\,MB (bibliotecas de Python) & sin procesos nuevos por cálculo \\
+Espectro en vivo & Solo en la ventana \emph{Interactive} & En la ventana principal, con cualquier control \\
+Verificación & Calibrar, refinar y comparar con Nexus & Lo mismo, 3--10 veces más rápido, más \emph{Libertad total}, \texttt{identify} y residuos en vivo \\
+Temperatura & Un espectro por temperatura & Superficie $I(v,T)$ en 3D y curvas $f$, $B$, IS frente a $T$ \\
+Acceso programático & Subcomandos de \texttt{moss\_engine.py} & 20 órdenes JSON por CLI o API C, con \emph{binding} de C\# \\
+Pruebas & Pruebas de Python del análisis y del editor & 163 comprobaciones del motor + validación de la interfaz sin ventana \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+% =====================================================================
+\section{Validación y rendimiento}
+\label{sec:validacion}
+
+El programa de validación del motor hace 163 comprobaciones (166 con los espectros reales del
+laboratorio). Las más exigentes son:
+\begin{itemize}
+\item \textbf{29 espectros de Nexus~2.0}: singletes, dobletes y sextetes finos y gruesos, campos en
+  todas las orientaciones, gradientes con asimetría y ángulos de Euler, distribuciones, varias
+  capas, enriquecimiento, y los isótopos \iso{119}{Sn}, \iso{151}{Eu}, \iso{161}{Dy}, \iso{193}{Ir},
+  \iso{149}{Sm}, \iso{181}{Ta} y \iso{121}{Sb}. Diferencia máxima en intensidad:
+  $2\cdot10^{-5}$, y $\le10^{-6}$ en la mayoría.
+\item \textbf{25 análisis del original} (sintéticos con ruido de Poisson, calibración con
+  $\alpha$-Fe, plegado, muestras gruesas simuladas con Nexus y tres espectros reales): mismos
+  componentes, alternativas, veredicto y materiales, con todos los parámetros a menos de
+  $0{,}007\sigma$. Las fracciones del refinamiento coinciden con las del original en 0,001.
+\item \textbf{Estadística del ajuste}: en 24 ajustes con ruido de Poisson, los \emph{pulls} tienen
+  media $-0{,}10$ y desviación $0{,}94$, y $\langle\chi^2_\nu\rangle=1{,}01$.
+\item \textbf{Interfaz}: los controles físicos coinciden con los del original en Java hasta
+  $3\cdot10^{-13}$; lo que se envía al motor, con el original en Python hasta $7\cdot10^{-15}$.
+\end{itemize}
+
+La comparación con Nexus sirvió además para fijar convenciones que su documentación no deja
+claras: Nexus trunca la línea de la fuente donde cae por debajo de $10^{-3}$ de su máximo (de ahí
+un 2\,\% de profundidad de diferencia), convoluciona sobre los canales pedidos (la profundidad de
+una línea fina depende de la rejilla), usa $R=R_z(\gamma)R_y(\beta)R_z(\alpha)$ y aplica
+$\beta=-0{,}08$ a las líneas E1. Y reveló dos defectos del programa original: un doblete con QS
+negativo se pasaba al refinamiento sin invertir la razón de áreas (la textura quedaba al revés), y
+con un número par de canales Nexus desplaza los espectros de \iso{119}{Sn} en un paso de su rejilla
+(0,0155\,mm/s con 512 canales). Moss da el valor correcto en ambos casos. Al preparar este artículo
+apareció un tercero, heredado del original: con los controles físicos, el desplazamiento isomérico y
+el cuadrupolar se quedaban en sus valores por defecto (0 y 0,8\,mm/s) con cualquier material, y el
+$\alpha$-Fe salía con las líneas 1--6 y 3--4 desplazadas $\pm0{,}4$\,mm/s. Ahora se toman de la huella
+del material a temperatura ambiente (la orden \texttt{list} la expone), y cinco comprobaciones nuevas
+lo cubren.
+
+
+
+% =====================================================================
+\section{Contraste con Interactive\_Moss}
+\label{sec:contraste}
+
+Interactive\_Moss (fig.~\ref{fig:java}) es el antecesor directo: unas 7\,300 líneas de Java Swing
+y 3\,500 de Python, con Nexus~\cite{nexus}, NumPy~\cite{numpy}, SciPy~\cite{scipy} y
+Matplotlib~\cite{matplotlib} como motor, y PyInstaller~\cite{pyinstaller} para empaquetarlo. Su
+escritorio con ventanas internas, su ventana \emph{Interactive} en Tkinter y sus controles físicos
+fueron el punto de partida de Moss, y su física se conservó: con los mismos parámetros, los dos
+programas dan el mismo espectro (compárense las figs.~\ref{fig:java}a y \ref{fig:sim}a). Lo que
+cambia es cómo se llega a él (tabla~\ref{tab:contraste}).
+
+
+
+Tres diferencias merecen comentario. La primera es la \textbf{latencia}: el cálculo físico del
+original ya era rápido (0,6\,ms en Nexus), pero quedaba oculto tras 0,7\,s de arranque de Python;
+al vivir el motor en el mismo proceso, ese coste desaparece y el espectro puede seguir a la mano.
+La segunda es la \textbf{independencia}: sin Nexus, Moss no hereda su licencia ni su cadena de
+dependencias, y el motor puede incrustarse en cualquier lenguaje con una interfaz C. La tercera es
+la \textbf{apertura del análisis}: el original solo respondía «está o no está en la biblioteca»;
+Moss permite construir y defender una hipótesis propia con residuos en vivo, identificarla y
+añadirla a la biblioteca.
+
+% =====================================================================
+\section{Discusión: utilidad y práctica}
+
+\paragraph{En el laboratorio.} El caso de la $\beta$-hematina resume el uso previsto: un espectro
+real, calibrado con el $\alpha$-Fe del mismo día, se descompone, se contrasta con la biblioteca y,
+si es nuevo, se modela y se incorpora, todo en una sola ventana y en segundos. La biblioteca crece
+con el laboratorio.
+
+\paragraph{En la docencia.} La medida simulada (fig.~\ref{fig:medida}) y la vista 3D
+(figs.~\ref{fig:3d} y \ref{fig:3d8T}) convierten conceptos abstractos en algo que se manipula: qué
+hace la no linealidad del transductor con el campo ajustado, por qué una muestra gruesa satura sus
+líneas, cómo cierra el sextete la temperatura de Néel o qué ocurre al aplicar un campo externo a un
+antiferromagneto.
+
+\paragraph{En la planificación de experimentos.} Antes de medir, la simulación responde a
+preguntas prácticas: qué espesor o qué masa de muestra (el modo físico admite masa y diámetro del
+portamuestras) da una profundidad útil sin saturar, qué intervalo de velocidades y cuántos canales
+hacen falta, o a qué temperatura se separan las líneas de dos fases.
+
+\paragraph{Limitaciones.} El análisis de espectros experimentales cubre las transiciones
+$1/2\to3/2$ (\iso{57}{Fe}, \iso{119}{Sn} y análogos), aunque el modelo directo admite los 24
+isótopos. No se modelan la textura general, el ensanchamiento gaussiano de la fuente, los factores
+de la fuente distintos de 1 ni el filtrado temporal, que Interactive\_Moss tampoco usaba. La
+biblioteca de huellas es pequeña (8 materiales de \iso{57}{Fe}) y su valor depende de que el
+laboratorio la amplíe. En la superficie 3D, las anchuras de las distribuciones no cambian con la
+temperatura y no se modelan transiciones de espín como la de Morin~\cite{morin}.
+
+% =====================================================================
+\section{Conclusiones}
+
+Moss reescribe Interactive\_Moss sin perder nada de lo que hacía y con un motor propio, validado
+contra Nexus y contra el propio original. Elimina el coste de arranque que dominaba cada acción,
+reduce la instalación del motor de 258\,MB a 1,5\,MB, lleva la exploración en tiempo real a todo
+el programa y abre el análisis a hipótesis propias con residuos en vivo e identificación. La vista
+Mössbauer 3D añade algo que el original no tenía: ver de una vez cómo evoluciona el espectro con
+la temperatura y entender en ella las transiciones de orden magnético. El siguiente paso natural es
+ampliar la biblioteca de huellas con los espectros del laboratorio.
+
+% =====================================================================
+\section*{Contribuciones de los autores}
+\addcontentsline{toc}{section}{Contribuciones de los autores}
+
+\textbf{J.\,J.\,García Gil}: concepción del proyecto y de Interactive\_Moss, definición de
+requisitos y de la física de los controles, decisiones de diseño (física propia, una sola ventana,
+la temperatura como tercera dimensión, OpenGL), espectros experimentales, supervisión, revisión de
+cada fase y del manuscrito. \textbf{Claude} (Anthropic, a través de Claude Code~\cite{claudecode}): implementación del
+motor en C++ y de la interfaz en C\# según esas decisiones, programas de validación y comparación
+con Nexus y con el original, medidas de rendimiento, capturas, documentación técnica y redacción del
+borrador de este artículo.
+
+\section*{Declaración sobre el uso de inteligencia artificial}
+Claude es un modelo de lenguaje y figura como coautor a petición del autor principal, para reflejar
+su contribución real al código y al texto. Las decisiones científicas, la verificación de los
+resultados y la responsabilidad sobre el contenido corresponden a J.\,J.\,García Gil.
+
+\section*{Disponibilidad}
+El código (motor, interfaz, datos y validación) está en el repositorio del proyecto Engenie, carpeta
+\archivo{Moss/}. La física con más detalle está en el \emph{Informe técnico}
+(\archivo{docs/informe\_tecnico.pdf}); el significado, las unidades y el rango de cada control, en
+la \emph{Guía técnica} (\archivo{docs/guia\_tecnica.pdf}); el protocolo, en
+\archivo{docs/protocolo.md}.
+
+% =====================================================================
+\begin{thebibliography}{99}
+\small
+\setlength{\itemsep}{1pt}
+
+\bibitem{mossbauer}
+R.~L. Mössbauer, «Kernresonanzfluoreszenz von Gammastrahlung in Ir$^{191}$»,
+\emph{Z. Phys.} \textbf{151}, 124--143 (1958).
+\href{https://doi.org/10.1007/BF01344210}{doi:10.1007/BF01344210}.
+
+\bibitem{lamb}
+W.~E. Lamb, Jr., «Capture of neutrons by atoms in a crystal», \emph{Phys. Rev.} \textbf{55},
+190--197 (1939). \href{https://doi.org/10.1103/PhysRev.55.190}{doi:10.1103/PhysRev.55.190}.
+
+\bibitem{greenwood}
+N.~N. Greenwood y T.~C. Gibb, \emph{Mössbauer Spectroscopy}, Chapman and Hall, Londres (1971).
+
+\bibitem{gutlich}
+P.~Gütlich, E.~Bill y A.~X. Trautwein, \emph{Mössbauer Spectroscopy and Transition Metal
+Chemistry: Fundamentals and Applications}, Springer, Berlín (2011).
+\href{https://doi.org/10.1007/978-3-540-88428-6}{doi:10.1007/978-3-540-88428-6}.
+
+\bibitem{recoil}
+K.~Lagarec y D.~G. Rancourt, \emph{Recoil: Mössbauer spectral analysis software for Windows},
+Universidad de Ottawa (1998). Programa.
+
+\bibitem{mosswinn}
+Z.~Klencsár, E.~Kuzmann y A.~Vértes, «User-friendly software for Mössbauer spectrum analysis»,
+\emph{J. Radioanal. Nucl. Chem.} \textbf{210}, 105--118 (1996).
+\href{https://doi.org/10.1007/BF02055410}{doi:10.1007/BF02055410}.
+
+\bibitem{normos}
+R.~A. Brand, \emph{NORMOS: Mössbauer fitting program}, Universität Duisburg (1987). Programa.
+
+\bibitem{conuss}
+W.~Sturhahn y E.~Gerdau, «Evaluation of time-differential measurements of nuclear-resonance
+scattering of x rays», \emph{Phys. Rev. B} \textbf{49}, 9285--9294 (1994).
+\href{https://doi.org/10.1103/PhysRevB.49.9285}{doi:10.1103/PhysRevB.49.9285}.
+
+\bibitem{nexus}
+L.~Bocklage, \emph{Nexus -- Nuclear Elastic X-ray scattering Universal Software},
+Deutsches Elektronen-Synchrotron DESY, versión 2.0.0. Zenodo:
+\href{https://doi.org/10.5281/zenodo.7716207}{10.5281/zenodo.7716207}.
+
+\bibitem{swig}
+D.~M. Beazley, «SWIG: An easy to use tool for integrating scripting languages with C and C++»,
+\emph{Proc. 4th USENIX Tcl/Tk Workshop}, Monterey (1996).
+
+\bibitem{rfc8259}
+T.~Bray (ed.), «The JavaScript Object Notation (JSON) Data Interchange Format», RFC~8259, IETF
+(2017). \href{https://doi.org/10.17487/RFC8259}{doi:10.17487/RFC8259}.
+
+\bibitem{rfc6901}
+P.~Bryan, K.~Zyp y M.~Nottingham (eds.), «JavaScript Object Notation (JSON) Pointer», RFC~6901,
+IETF (2013). \href{https://doi.org/10.17487/RFC6901}{doi:10.17487/RFC6901}.
+
+\bibitem{avalonia}
+AvaloniaUI OÜ, \emph{Avalonia UI}, versión 11.3. Programa. \url{https://avaloniaui.net}.
+
+\bibitem{dotnet}
+Microsoft, \emph{.NET 8}. Programa. \url{https://dotnet.microsoft.com}.
+
+\bibitem{mvvm}
+.NET Foundation, \emph{CommunityToolkit.Mvvm}, versión 8.4. Programa.
+\url{https://github.com/CommunityToolkit/dotnet}.
+
+\bibitem{opengl}
+M.~Segal y K.~Akeley, \emph{The OpenGL Graphics System: A Specification (Version 4.6, Core
+Profile)}, The Khronos Group (2019).
+
+\bibitem{cmake}
+Kitware, \emph{CMake}. Programa. \url{https://cmake.org}.
+
+\bibitem{golub}
+G.~H. Golub y C.~F. Van Loan, \emph{Matrix Computations}, 4.ª ed., Johns Hopkins University Press,
+Baltimore (2013).
+
+\bibitem{racah}
+G.~Racah, «Theory of complex spectra.~II», \emph{Phys. Rev.} \textbf{62}, 438--462 (1942).
+\href{https://doi.org/10.1103/PhysRev.62.438}{doi:10.1103/PhysRev.62.438}.
+
+\bibitem{margulis}
+S.~Margulies y J.~R. Ehrman, «Transmission and line broadening of resonance radiation incident on a
+resonance absorber», \emph{Nucl. Instrum. Methods} \textbf{12}, 131--137 (1961).
+\href{https://doi.org/10.1016/0029-554X(61)90121-6}{doi:10.1016/0029-554X(61)90121-6}.
+
+\bibitem{hannon}
+J.~P. Hannon y G.~T. Trammell, «Mössbauer diffraction. II. Dynamical theory of Mössbauer optics»,
+\emph{Phys. Rev.} \textbf{186}, 306--325 (1969).
+\href{https://doi.org/10.1103/PhysRev.186.306}{doi:10.1103/PhysRev.186.306}.
+
+\bibitem{henke}
+B.~L. Henke, E.~M. Gullikson y J.~C. Davis, «X-ray interactions: photoabsorption, scattering,
+transmission, and reflection at $E=50$--$30\,000$\,eV, $Z=1$--$92$», \emph{At. Data Nucl. Data
+Tables} \textbf{54}, 181--342 (1993).
+\href{https://doi.org/10.1006/adnd.1993.1013}{doi:10.1006/adnd.1993.1013}.
+
+\bibitem{klein}
+O.~Klein e Y.~Nishina, «Über die Streuung von Strahlung durch freie Elektronen nach der neuen
+relativistischen Quantendynamik von Dirac», \emph{Z. Phys.} \textbf{52}, 853--868 (1929).
+\href{https://doi.org/10.1007/BF01366453}{doi:10.1007/BF01366453}.
+
+\bibitem{cooley}
+J.~W. Cooley y J.~W. Tukey, «An algorithm for the machine calculation of complex Fourier series»,
+\emph{Math. Comput.} \textbf{19}, 297--301 (1965).
+\href{https://doi.org/10.1090/S0025-5718-1965-0178586-1}{doi:10.1090/S0025-5718-1965-0178586-1}.
+
+\bibitem{codata}
+E.~Tiesinga, P.~J. Mohr, D.~B. Newell y B.~N. Taylor, «CODATA recommended values of the fundamental
+physical constants: 2018», \emph{Rev. Mod. Phys.} \textbf{93}, 025010 (2021).
+\href{https://doi.org/10.1103/RevModPhys.93.025010}{doi:10.1103/RevModPhys.93.025010}.
+
+\bibitem{debye}
+P.~Debye, «Zur Theorie der spezifischen Wärmen», \emph{Ann. Phys.} \textbf{344}, 789--839 (1912).
+\href{https://doi.org/10.1002/andp.19123441404}{doi:10.1002/andp.19123441404}.
+
+\bibitem{pound}
+R.~V. Pound y G.~A. Rebka, Jr., «Variation with temperature of the energy of recoil-free gamma rays
+from solids», \emph{Phys. Rev. Lett.} \textbf{4}, 274--275 (1960).
+\href{https://doi.org/10.1103/PhysRevLett.4.274}{doi:10.1103/PhysRevLett.4.274}.
+
+\bibitem{josephson}
+B.~D. Josephson, «Temperature-dependent shift of $\gamma$ rays emitted by a solid», \emph{Phys. Rev.
+Lett.} \textbf{4}, 341--342 (1960).
+\href{https://doi.org/10.1103/PhysRevLett.4.341}{doi:10.1103/PhysRevLett.4.341}.
+
+\bibitem{weiss}
+P.~Weiss, «L'hypothèse du champ moléculaire et la propriété ferromagnétique», \emph{J. Phys. Théor.
+Appl.} \textbf{6}, 661--690 (1907).
+\href{https://doi.org/10.1051/jphystap:019070060066100}{doi:10.1051/jphystap:019070060066100}.
+
+\bibitem{brillouin}
+L.~Brillouin, «Les moments de rotation et le magnétisme dans la mécanique ondulatoire»,
+\emph{J. Phys. Radium} \textbf{8}, 74--84 (1927).
+\href{https://doi.org/10.1051/jphysrad:019270080207400}{doi:10.1051/jphysrad:019270080207400}.
+
+\bibitem{blundell}
+S.~Blundell, \emph{Magnetism in Condensed Matter}, Oxford University Press, Oxford (2001).
+
+\bibitem{kuzmin}
+M.~D. Kuz'min, «Shape of temperature dependence of spontaneous magnetization of ferromagnets:
+quantitative analysis», \emph{Phys. Rev. Lett.} \textbf{94}, 107204 (2005).
+\href{https://doi.org/10.1103/PhysRevLett.94.107204}{doi:10.1103/PhysRevLett.94.107204}.
+
+\bibitem{levenberg}
+K.~Levenberg, «A method for the solution of certain non-linear problems in least squares»,
+\emph{Q. Appl. Math.} \textbf{2}, 164--168 (1944).
+\href{https://doi.org/10.1090/qam/10666}{doi:10.1090/qam/10666}.
+
+\bibitem{marquardt}
+D.~W. Marquardt, «An algorithm for least-squares estimation of nonlinear parameters», \emph{J. Soc.
+Ind. Appl. Math.} \textbf{11}, 431--441 (1963).
+\href{https://doi.org/10.1137/0111030}{doi:10.1137/0111030}.
+
+\bibitem{minuit}
+F.~James y M.~Roos, «Minuit: a system for function minimization and analysis of the parameter
+errors and correlations», \emph{Comput. Phys. Commun.} \textbf{10}, 343--367 (1975).
+\href{https://doi.org/10.1016/0010-4655(75)90039-9}{doi:10.1016/0010-4655(75)90039-9}.
+
+\bibitem{weideman}
+J.~A.~C. Weideman, «Computation of the complex error function», \emph{SIAM J. Numer. Anal.}
+\textbf{31}, 1497--1518 (1994). \href{https://doi.org/10.1137/0731077}{doi:10.1137/0731077}.
+
+\bibitem{schwarz}
+G.~Schwarz, «Estimating the dimension of a model», \emph{Ann. Stat.} \textbf{6}, 461--464 (1978).
+\href{https://doi.org/10.1214/aos/1176344136}{doi:10.1214/aos/1176344136}.
+
+\bibitem{stevens}
+J.~G. Stevens, A.~M. Khasanov, J.~W. Miller, H.~Pollak y Z.~Li (eds.), \emph{Mössbauer Mineral
+Handbook}, Mössbauer Effect Data Center, Asheville (2005).
+
+\bibitem{viridis}
+N.~Smith y S.~van der Walt, «A better default colormap for Matplotlib», SciPy 2015, Austin (2015).
+\url{https://bids.github.io/colormap/}.
+
+\bibitem{pagola}
+S.~Pagola, P.~W. Stephens, D.~S. Bohle, A.~D. Kosar y S.~K. Madsen, «The structure of malaria
+pigment $\beta$-haematin», \emph{Nature} \textbf{404}, 307--310 (2000).
+\href{https://doi.org/10.1038/35005132}{doi:10.1038/35005132}.
+
+\bibitem{morin}
+F.~J. Morin, «Magnetic susceptibility of $\alpha$Fe$_2$O$_3$ and $\alpha$Fe$_2$O$_3$ with added
+titanium», \emph{Phys. Rev.} \textbf{78}, 819--820 (1950).
+\href{https://doi.org/10.1103/PhysRev.78.819.2}{doi:10.1103/PhysRev.78.819.2}.
+
+\bibitem{numpy}
+C.~R. Harris \emph{et al.}, «Array programming with NumPy», \emph{Nature} \textbf{585}, 357--362
+(2020). \href{https://doi.org/10.1038/s41586-020-2649-2}{doi:10.1038/s41586-020-2649-2}.
+
+\bibitem{scipy}
+P.~Virtanen \emph{et al.}, «SciPy 1.0: fundamental algorithms for scientific computing in Python»,
+\emph{Nat. Methods} \textbf{17}, 261--272 (2020).
+\href{https://doi.org/10.1038/s41592-019-0686-2}{doi:10.1038/s41592-019-0686-2}.
+
+\bibitem{matplotlib}
+J.~D. Hunter, «Matplotlib: A 2D graphics environment», \emph{Comput. Sci. Eng.} \textbf{9}(3),
+90--95 (2007). \href{https://doi.org/10.1109/MCSE.2007.55}{doi:10.1109/MCSE.2007.55}.
+
+\bibitem{pyinstaller}
+PyInstaller Development Team, \emph{PyInstaller}. Programa. \url{https://pyinstaller.org}.
+
+\bibitem{claudecode}
+Anthropic, \emph{Claude Code}. Programa. \url{https://claude.com/claude-code}.
+
+\end{thebibliography}
+
+\end{document}

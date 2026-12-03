@@ -42,8 +42,18 @@ Isótopos y materiales disponibles.
 → {"isotopes": {"Fe57": {"energy_eV": 14412.497, "spin_ground": 0.5, "spin_excited": 1.5,
                          "gamma_mm_s": 0.0970, "multipolarity": "M1", "natural_abundance": 0.02119, ...}, ...},
    "materials": {"Fe2O3": {"composition": [["Fe", 2], ["O", 3]], "density_g_cm3": 5.25,
-                           "isotope": "Fe57", "abundance": 0.02, "lamb_moessbauer": 0.793}, ...}}
+                           "isotope": "Fe57", "abundance": 0.02, "lamb_moessbauer": 0.793,
+                           "room_site": {"fingerprint": "hematita", "temperature": 295, "type": "sextet",
+                                         "isomer": 0.38, "quadrupole": -0.21, "magnetic_field": 51.4,
+                                         "sites": 1}}, ...}}
 ```
+
+`room_site` (solo si el material tiene huella en `data/fingerprints.txt`): el primer sitio de la huella
+que vale a 295 K (la más cercana a 295 K si hay varias). Se busca por el nombre, sin `_enriched` y
+por los nombres de Nexus de la misma fase (`hematite` → Fe2O3, `magnetite` → Fe3O4, `permalloy` →
+Py, `stainless_steel` y `SS` → SS_enriched). `quadrupole` es el QS de un doblete o el 2ε de un
+sextete (0 en un singlete); `sites`, cuántos sitios tiene la huella. La interfaz inicia con él IS y
+QS al elegir el material.
 
 ### `spectrum`
 
@@ -125,6 +135,64 @@ otro, de modo que no hay cadenas ni ciclos, y tampoco se puede dejar libre en un
 
 La intensidad es la transmitida relativa al haz incidente: incluye la atenuación electrónica
 e^(−μd), así que fuera de resonancia vale e^(−electronic_thickness) y no 1.
+
+### `temperature_scan`
+
+Mössbauer 3D: el espectro I(v, T) de una muestra cuya física cambia con la temperatura. Es la
+física de los controles físicos de la interfaz, aplicada en el motor a cada temperatura:
+
+- f(T) de Lamb–Mössbauer en el modelo de Debye (sustituye a `lamb_moessbauer`);
+- IS(T) = IS del sitio + δ_SOD(T) − δ_SOD(T_ref) (Doppler de segundo orden; el `isomer` del sitio
+  es el de `reference_temperature`);
+- campo interno B(T) = B(0 K)·M(T)/M(0) con la imanación de campo medio (Brillouin), 0 desde la
+  temperatura de orden;
+- campo externo: ferro/ferrimagnético |B_int − B_ext|, antiferromagnético ordenado
+  √(B_int² + B_ext²) (spin-flop), sin orden B_ext. Si el campo externo orienta la muestra (B_ext > 0
+  y no es un antiferromagnético ordenado), el sitio deja de ser polvo y θ es `external_theta`.
+
+Todo lo demás es una petición `spectrum` (velocidad, fuente, capas, sitios, distribuciones,
+restricciones). Las temperaturas se calculan en paralelo.
+
+```json
+{"command": "temperature_scan",
+ "temperature": {"min": 4, "max": 1000, "steps": 100},      // o una lista [4, 77, 300]
+ "reference_temperature": 300, "external_field": 0, "external_theta": 0,
+ "velocity": {"min": -12, "max": 12, "channels": 512},
+ "layers": [{"material": "Fe2O3", "thickness": 3000,
+             "sites": [{"isomer": 0.37, "quadrupole": -0.2, "isotropic": true,
+                        "thermal": {"debye": 431.6}}]}]}
+```
+
+| Campo | Por defecto | Significado |
+|-------|-------------|-------------|
+| `temperature` | — | Lista de temperaturas (K, ≥ 0) o `{min, max, steps}` con los extremos incluidos (1–2000). |
+| `reference_temperature` | 300 | Temperatura a la que se refiere el `isomer` de los sitios (K). |
+| `external_field`, `external_theta` | 0 | Campo externo (T) y su ángulo con el haz (°). |
+| `threads` | núcleos | Hilos del cálculo. |
+| `sites[].thermal` | {} | Física térmica del sitio. Lo que falte sale de `data/material_physics.json` con el material de la capa (su nombre o su `base`). |
+| `thermal.debye` | del material | Temperatura de Debye (K). Sin ella, f e IS no cambian con T. |
+| `thermal.spin`, `order_temperature`, `field_0K`, `order` | del material | Espín del ion magnético (número o "5/2"), temperatura de orden (K), campo hiperfino a 0 K (T) y `"F"` (ferro/ferri) o `"AF"`. Con los tres primeros > 0 el campo sigue a Brillouin; si no, el `magnetic_field` del sitio es fijo (más el externo). |
+| `thermal.oriented_beta` | el del sitio | β del EFG (°) cuando el campo externo orienta la muestra. |
+
+Las distribuciones no cambian con T (una de `magnetic_field` mantiene su anchura) y las
+restricciones se aplican después de la física térmica.
+
+**Respuesta**:
+
+```json
+{"isotope": "Fe57", "temperature": [...], "reference_temperature": 300,
+ "velocity": [...],                         // la misma para todas las temperaturas (plegada)
+ "intensity": [[...], ...],                 // una fila por temperatura
+ "baseline": 0.862,                         // transmisión fuera de resonancia, e^(−Σ electronic_thickness)
+ "area": [...], "depth": [...],             // ∫(1 − I/baseline) dv (mm/s) y máximo de 1 − I/baseline
+ "sites": [[{"debye": 431.6, "spin": 2.5, "order_temperature": 956, "field_0K": 54.2, "order": "AF",
+             "lamb_moessbauer": [...], "isomer": [...], "internal_field": [...],
+             "magnetic_field": [...], "oriented": [...]}]]}   // por capa y sitio, una entrada por T
+```
+
+`lamb_moessbauer` falta si el sitio no tiene temperatura de Debye. 100 temperaturas de 512 canales
+(triangular) tardan 0,1 s con la hematita y 0,2 s con la magnetita (dos sitios, uno con
+distribución de campo) en 12 hilos.
 
 ### `fit`
 

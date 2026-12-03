@@ -48,7 +48,10 @@ struct Fingerprint {
 /// Temperaturas de Debye y orden magnético por material (data/material_physics.json).
 struct MaterialPhysics {
     std::map<std::string, double> debye;
-    std::map<std::string, std::pair<double, double>> magnetism;
+    std::map<std::string, std::pair<double, double>> magnetism;   // espín y temperatura de orden
+    /// Datos magnéticos completos (barrido en temperatura): campo hiperfino a 0 K y tipo de orden.
+    struct Magnet { double spin = 0, order = 0, field0K = 0; bool antiferro = false; };
+    std::map<std::string, Magnet> magnets;
     static MaterialPhysics load(const std::string& path);
 };
 

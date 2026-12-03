@@ -20,7 +20,7 @@ validarlo.
 ```bash
 cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Moss/engine/build -j
-./Moss/engine/build/moss_validation      # 142 comprobaciones, 10-25 s (145 con MOSS_SPECTRA=carpeta de los espectros reales)
+./Moss/engine/build/moss_validation      # 163 comprobaciones, 10-25 s (166 con MOSS_SPECTRA=carpeta de los espectros reales)
 ./Moss/engine/build/moss_capi_test       # la biblioteca compartida por su API C, con 8 hilos
 dotnet run --project Moss/sim/Moss.Interop.Check   # el binding de C# (compila el motor él solo)
 dotnet run --project Moss/sim/Moss.App -c Release  # la interfaz (--bench ARCHIVO: mide la actualización en vivo)
@@ -66,6 +66,14 @@ La validación comprueba:
 - 24 ajustes con ruido de Poisson: los pulls (ajustado − verdadero)/error tienen media −0,10,
   desviación 0,94 y ⟨χ²_ν⟩ = 1,01;
 - los límites y los mensajes de error.
+
+## Mössbauer 3D (barrido en temperatura)
+
+La orden `temperature_scan` calcula la superficie I(v, T): una petición `spectrum` a cada
+temperatura con la física de los controles físicos aplicada en el motor (f de Debye, Doppler de
+segundo orden, campo hiperfino de Brillouin y campo externo), con los datos de cristal de
+`data/material_physics.json` o los del bloque `thermal` de cada sitio. Devuelve también el área y la
+profundidad de absorción y los parámetros de cada sitio a cada temperatura. Ver `docs/protocolo.md`.
 
 ## Editor de componentes
 
@@ -176,8 +184,10 @@ Hecho:
 En curso: la interfaz en C# (`sim/Moss.App`, Avalonia 11; detalles en `docs/interfaz.md`), con la
 estructura de Bose: controles a la izquierda y espectro a la derecha. Hecha la simulación con los dos modos de controles del
 original y la antigua ventana «Interactive» integrada: con «Actualización en vivo» el espectro sigue
-a los deslizadores. La vista «Mössbauer 3D» está reservada (`Layers/Moss3DLayer.cs`) para una
-versión posterior.
+a los deslizadores. La vista «Mössbauer 3D» (Vista → Mössbauer 3D, con los controles físicos) dibuja
+en OpenGL la superficie de absorción frente a la velocidad y la temperatura (`temperature_scan`),
+con el espectro de la temperatura actual en naranja y una curva frente a T (área, profundidad, f,
+campo o IS).
 - **Controles de Nexus**: material, isótopo, muestra, velocidad y forma de onda, y parámetros
   hiperfinos (con QS σ).
 - **Controles físicos** (port de `ControlesFisicos.java` y `FisicaMossbauer.java`): temperatura,
@@ -212,7 +222,7 @@ latencia mediana del control a la pantalla 9–22 ms.
   (líneas exteriores / interiores), QS con signo y muestra por masa (polvo o pastilla) además de
   por espesor.
 
-Siguiente en la interfaz: la vista Mössbauer 3D (sin definir).
+Siguiente: lo que se decida después de la vista Mössbauer 3D (ver `docs/interfaz.md`).
 
 No hace falta para la interfaz, porque Interactive_Moss no lo usa: ensanchamiento gaussiano, textura,
 factor de la fuente distinto de 1 y filtrado temporal de Nexus.

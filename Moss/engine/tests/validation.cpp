@@ -167,6 +167,31 @@ void testPhysics(const Engine& engine) {
 
     const Json bad = engine.handle(Json::parse(R"({"command":"spectrum","layers":[{"material":"NoExiste","thickness":1}]})"));
     check(!bad["ok"].asBool() && bad["error"].asString().find("NoExiste") != std::string::npos, "Error claro con material desconocido");
+
+    // "list": sitio a temperatura ambiente de la huella (valores iniciales de IS y QS en la interfaz)
+    const Json mats = engine.handle(Json::parse(R"({"command":"list"})"))["result"]["materials"];
+    const Json* feSite = mats["Fe"].find("room_site");
+    const Json* hem = mats["hematite_enriched"].find("room_site");
+    check(feSite && feSite->number("quadrupole", 1) == 0 && feSite->number("isomer", 1) == 0 && feSite->number("magnetic_field", 0) == 33,
+          "list: α-Fe a 295 K con IS 0, 2ε 0 y 33 T");
+    check(hem && (*hem)["fingerprint"].asString() == "hematita" && hem->number("isomer", 0) == 0.38
+              && hem->number("quadrupole", 0) == -0.21, "list: hematite_enriched → huella de hematita (sobre Morin)");
+    check(!mats["Al"].find("room_site"), "list: sin huella, sin room_site");
+    // Con QS = 0 el sextete del α-Fe es simétrico (con QS ≠ 0 las líneas 1-6 y 3-4 se separan 2ε)
+    auto lineCenters = [&](double qs) {
+        const Json r = Json::parse(R"({"command":"spectrum","isotope":"Fe57","velocity":{"min":-8,"max":8,"channels":3201},
+            "layers":[{"material":"Fe","thickness":100,"sites":[{"magnetic_field":33,"isotropic":true,"quadrupole":)"
+            + std::to_string(qs) + "}]}]}");
+        const Json o = engine.handle(r)["result"];
+        const Json& v = o["velocity"]; const Json& I = o["intensity"];
+        std::vector<double> m;
+        for (size_t i = 1; i + 1 < I.size(); ++i)
+            if (I[i].asNumber() < I[i - 1].asNumber() && I[i].asNumber() < I[i + 1].asNumber() && I[i].asNumber() < 0.999 * I[0].asNumber()) m.push_back(v[i].asNumber());
+        return m.size() == 6 ? std::make_pair((m[0] + m[5]) / 2, (m[2] + m[3]) / 2) : std::make_pair(99.0, 99.0);
+    };
+    const auto c0 = lineCenters(0.0), c8 = lineCenters(0.8);
+    checkAbs("α-Fe con QS 0: centros 1-6 y 3-4 en 0", std::max(std::fabs(c0.first), std::fabs(c0.second)), 0, 0.006);
+    checkAbs("α-Fe con QS 0,8: 1-6 se desplazan +QS/2", c8.first, 0.4, 0.01);
 }
 
 void testNexus(const Engine& engine) {
@@ -732,6 +757,104 @@ void testWidthsAndIdentify(const Engine& engine) {
     check(none["ok"].asBool() && none["result"]["verdict"].asString() == "no", "identify: un doblete imposible no coincide");
 }
 
+void testTemperatureScan(const Engine& engine) {
+    std::puts("-- Barrido en temperatura (Mössbauer 3D)");
+    const double mFe = engine.isotopes().get("Fe57").massU(), eFe = engine.isotopes().get("Fe57").energyEV();
+    auto scan = [&](const std::string& extra, const std::string& material, const std::string& site) {
+        return engine.handle(Json::parse(R"({"command":"temperature_scan","isotope":"Fe57",)" + extra +
+            R"("velocity":{"min":-12,"max":12,"channels":384},"layers":[{"material":)" + material +
+            R"(,"thickness":2000,"sites":[)" + site + "]}]}"));
+    };
+
+    // 1. Cada temperatura es el espectro de la física de los controles físicos (hematita, AF)
+    const Json h = scan(R"("temperature":[150],)", R"("Fe2O3")", R"({"isomer":0.37,"quadrupole":-0.2,"isotropic":true})");
+    if (!h["ok"].asBool()) { check(false, "temperature_scan: " + h["error"].asString()); return; }
+    const double f150 = amath::lambMoessbauer(150, 431.6, eFe, mFe);
+    const double is150 = 0.37 + amath::secondOrderDoppler(150, 431.6, mFe) - amath::secondOrderDoppler(300, 431.6, mFe);
+    const double b150 = 54.2 * amath::reducedMagnetization(150, 956, 2.5);
+    const Json manual = engine.handle(Json::parse(
+        R"({"command":"spectrum","isotope":"Fe57","velocity":{"min":-12,"max":12,"channels":384},"layers":[{"material":"Fe2O3","thickness":2000,"sites":[{"quadrupole":-0.2,"isotropic":true,"isomer":)" +
+        std::to_string(is150) + R"(,"magnetic_field":)" + std::to_string(b150) + R"(,"lamb_moessbauer":)" + std::to_string(f150) + "}]}]}"));
+    Json first = Json::object();
+    first["result"] = Json::object();
+    first["result"]["intensity"] = h["result"]["intensity"][0];
+    const Json& hs = h["result"]["sites"][0][0];
+    check(std::fabs(hs["lamb_moessbauer"][0].asNumber() - f150) < 1e-15 && std::fabs(hs["isomer"][0].asNumber() - is150) < 1e-15 &&
+          std::fabs(hs["magnetic_field"][0].asNumber() - b150) < 1e-15,
+          "T: f, IS y B de material_physics.json (Debye, Brillouin)", hs["magnetic_field"][0].asNumber(), b150);
+    // std::to_string redondea a 6 decimales: diferencia del orden de 1e-7
+    checkAbs("T: el espectro es el de spectrum con esos valores", maxDifference(first, manual), 0, 1e-5);
+
+    // 2. α-Fe de 4 K a 1100 K: IS de referencia a 300 K, campo 0 desde Curie, f baja
+    const Json fe = scan(R"("temperature":{"min":0,"max":1100,"steps":12},"reference_temperature":300,)", R"("Fe")", R"({"isotropic":true})");
+    const Json& fs = fe["result"]["sites"][0][0];
+    const auto f = fs["lamb_moessbauer"].asNumbers(), B = fs["magnetic_field"].asNumbers(), T = fe["result"]["temperature"].asNumbers();
+    bool falls = true;
+    for (size_t i = 1; i < f.size(); ++i) falls = falls && f[i] < f[i - 1] && B[i] <= B[i - 1];
+    check(fe["ok"].asBool() && T.size() == 12 && T.front() == 0 && T.back() == 1100 && fe["result"]["intensity"].size() == 12 &&
+          fe["result"]["intensity"][0].size() == 384, "T: rejilla min..max con steps, una fila por temperatura");
+    check(falls && std::fabs(B[0] - 33.9) < 1e-12 && B.back() == 0, "T: f y B bajan al calentar; B(0 K) = 33,9 T, 0 sobre Curie", B[0], 33.9);
+    const Json fe300 = scan(R"("temperature":[300],)", R"("Fe")", R"({"isomer":0.11,"isotropic":true})");
+    checkAbs("T: a la temperatura de referencia el IS es el del sitio", fe300["result"]["sites"][0][0]["isomer"][0].asNumber(), 0.11, 1e-15);
+    const Json thin = scan(R"("temperature":{"min":10,"max":1000,"steps":8},)", R"({"base":"Fe","abundance":0.02})", R"({"isotropic":true})");
+    const auto area = thin["result"]["area"].asNumbers();
+    bool areaFalls = true;
+    for (size_t i = 1; i < area.size(); ++i) areaFalls = areaFalls && area[i] < area[i - 1];
+    check(thin["ok"].asBool() && areaFalls, "T: el área de absorción baja con f(T)");
+
+    // 3. Campo externo: AF ordenado no se orienta (√(Bi² + Be²)); sobre T_N sí (Be, θ externo)
+    const Json af = scan(R"("temperature":[300,1000],"external_field":5,"external_theta":90,)", R"("Fe2O3")", R"({"isotropic":true})");
+    const Json& as = af["result"]["sites"][0][0];
+    const double bi300 = 54.2 * amath::reducedMagnetization(300, 956, 2.5);
+    check(af["ok"].asBool() && !as["oriented"][0].asBool() && as["oriented"][1].asBool() &&
+          std::fabs(as["magnetic_field"][0].asNumber() - std::sqrt(bi300 * bi300 + 25)) < 1e-12 && as["magnetic_field"][1].asNumber() == 5,
+          "T: AF con campo externo (spin-flop; orientado sobre T_N)");
+    const Json ferro = scan(R"("temperature":[300],"external_field":4,"external_theta":0,)", R"("Fe")", R"({"isotropic":true})");
+    const Json ferroManual = scan(R"("temperature":[300],)", R"("Fe")",
+        R"({"isotropic":false,"magnetic_theta":0,"thermal":{"field_0K":)" + std::to_string(33.9 - 4.0 / amath::reducedMagnetization(300, 1043, 1)) + "}}");
+    const Json& ferroSite = ferro["result"]["sites"][0][0];
+    check(ferro["ok"].asBool() && ferroSite["oriented"][0].asBool() &&
+          std::fabs(ferroSite["magnetic_field"][0].asNumber() - (33.9 * amath::reducedMagnetization(300, 1043, 1) - 4)) < 1e-12,
+          "T: ferro con campo externo: |Bi − Be|, orientado");
+    Json a = Json::object(), b = Json::object();
+    a["result"] = Json::object(); b["result"] = Json::object();
+    a["result"]["intensity"] = ferro["result"]["intensity"][0];
+    b["result"]["intensity"] = ferroManual["result"]["intensity"][0];
+    checkAbs("T: orientado = el sitio sin polvo con θ del campo externo", maxDifference(a, b), 0, 1e-5);
+
+    // 4. Datos propios en "thermal" y sin datos de cristal (f e IS fijos)
+    const Json own = scan(R"("temperature":[0,200,400],)", R"({"base":"Fe2O3","lamb_moessbauer":0.8})",
+        R"({"isomer":0.3,"magnetic_field":10,"thermal":{"debye":200,"spin":"1/2","order_temperature":300,"field_0K":40,"order":"F"}})");
+    const Json& os = own["result"]["sites"][0][0];
+    check(own["ok"].asBool() && os["debye"].asNumber() == 200 && os["magnetic_field"][0].asNumber() == 40 &&
+          os["magnetic_field"][2].asNumber() == 0 &&
+          std::fabs(os["lamb_moessbauer"][1].asNumber() - amath::lambMoessbauer(200, 200, eFe, mFe)) < 1e-15,
+          "T: thermal con datos propios (Debye, espín, orden, campo a 0 K)");
+    const Json none = scan(R"("temperature":[10,900],)",
+        R"({"composition":[["Fe",1]],"density_g_cm3":7.87,"isotope":"Fe57","abundance":0.02,"lamb_moessbauer":0.8})",
+        R"({"isomer":0.2,"magnetic_field":12})");
+    const Json& ns = none["result"]["sites"][0][0];
+    check(none["ok"].asBool() && ns["debye"].isNull() && !ns.contains("lamb_moessbauer") && ns["isomer"][1].asNumber() == 0.2 &&
+          ns["magnetic_field"][1].asNumber() == 12 && maxDifference([&] { Json x = Json::object(); x["result"] = Json::object(); x["result"]["intensity"] = none["result"]["intensity"][0]; return x; }(),
+                                                                   [&] { Json x = Json::object(); x["result"] = Json::object(); x["result"]["intensity"] = none["result"]["intensity"][1]; return x; }()) == 0,
+          "T: sin datos de cristal, el espectro no cambia");
+
+    // 5. En paralelo = en un hilo
+    const Json one = scan(R"("temperature":{"min":10,"max":1000,"steps":9},"threads":1,)", R"("Fe3O4")", R"({"isomer":0.5,"isotropic":true})");
+    const Json many = scan(R"("temperature":{"min":10,"max":1000,"steps":9},)", R"("Fe3O4")", R"({"isomer":0.5,"isotropic":true})");
+    check(one["ok"].asBool() && one["result"]["intensity"].dump() == many["result"]["intensity"].dump(), "T: en paralelo, idéntico a un hilo");
+
+    // 6. Errores
+    auto fails = [&](const std::string& extra, const std::string& site, const std::string& text, const std::string& name) {
+        const Json r = scan(extra, R"("Fe")", site);
+        check(!r["ok"].asBool() && r["error"].asString().find(text) != std::string::npos, name);
+    };
+    fails(R"("temperature":[-5],)", "{}", "≥ 0", "T: error con temperatura negativa");
+    fails(R"("temperature":{"min":10,"max":100,"steps":0},)", "{}", "steps", "T: error con steps = 0");
+    fails(R"("temperature":[10],)", R"({"thermal":{"order":"X"}})", "order", "T: error con un orden desconocido");
+    fails("", "{}", "temperature", "T: error sin temperaturas");
+}
+
 } // namespace
 
 int main() {
@@ -744,6 +867,7 @@ int main() {
     testEditor(engine);
     testAnalysis(engine);
     testWidthsAndIdentify(engine);
+    testTemperatureScan(engine);
     std::printf("\n%d correctas, %d fallidas\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

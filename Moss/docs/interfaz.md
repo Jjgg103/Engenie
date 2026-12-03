@@ -14,8 +14,9 @@ se prueba, qué falta y los problemas ya resueltos que conviene no repetir. Qué
   derecho. No se abren ventanas extra, salvo diálogos pequeños (guardar, «Añadir a la biblioteca»).
 - **Sin botón «Interactive»**: la evolución del espectro ocurre en la ventana principal. Con
   «Actualización en vivo», cada cambio de un control recalcula el espectro.
-- **Mössbauer 3D** queda reservado (`Layers/Moss3DLayer.cs`, `Controls/Moss3DView.cs` y la sección
-  «Mössbauer 3D» del panel izquierdo, visible solo con esa vista elegida).
+- **Mössbauer 3D**: la tercera dimensión es la temperatura. Superficie en OpenGL (como Bose) sobre
+  la orden `temperature_scan` del motor, solo con los controles físicos; sus controles van en la
+  sección «Mössbauer 3D» del panel izquierdo, visible solo con esa vista elegida.
 - **El motor se usa en el mismo proceso** con `Moss.Interop` (`MossEngine.Request` y `RequestAsync`).
   La interfaz no reimplementa nada del motor. La única física propia es la de los controles físicos
   (`Physics/MossbauerPhysics.cs`), que en el original también estaba en la interfaz.
@@ -59,7 +60,12 @@ pantalla), motor 6 ms (10 ms con QS σ, 21 sitios), dibujo < 1 ms, latencia medi
 | `Simulation/ExperimentalEffects.cs` | Efectos experimentales de la ventana «Interactive» (`calcular_espectro`): no linealidad, eficiencia por canal, deriva, efecto geométrico, cuentas de Poisson (PTRS) con fondo y ruido instrumental, con semilla fija. Los usa `MainViewModel.Displayed()` para la gráfica y para «Guardar espectro simulado». |
 | `Simulation/SpectrumFile.cs` | Lectura de espectros de texto como el original (una columna por canal o velocidad y cuentas; ignora cabeceras). |
 | `Controls/SpectrumView.cs` | Gráfica dibujada con `DrawingContext` (de `PlotView` de Bose): líneas, puntos (`PlotSeries.Points`), ejes X/Y fijos, cursor, leyenda y tiempo de dibujo. |
-| `Controls/AxisTicks.cs`, `Controls/Moss3DView.cs` | Marcas de los ejes; marcador de la vista 3D. |
+| `Controls/AxisTicks.cs` | Marcas de los ejes. |
+| `ViewModels/MainViewModel.Scan3D.cs` | Mössbauer 3D (parte de `MainViewModel`): `BuildScanRequest()` (la petición `spectrum` con el IS de 300 K, sin f ni campo propios, la textura sin orientar, el bloque `thermal` de `PhysicalControls.ThermalBlock()` y el campo externo arriba), controles del barrido, `Update3D()` (solo con la vista 3D elegida; no repite una petición igual a la anterior, así mover la temperatura solo mueve el corte) y la curva frente a T (`CurrentScanCurve`). |
+| `Simulation/ScanController.cs` | `temperature_scan` en otro hilo, la última petición gana; `TemperatureScan` y `ScanSite`. |
+| `Layers/Moss3DLayer.cs` | Escena 3D: cámara orbital ortográfica, malla de la superficie (posición, normal, absorción normalizada), líneas (rejilla, marco, ~24 espectros en cascada, corte naranja a la T de los controles) y la proyección (`ViewProjection` para OpenGL, `Project` para las etiquetas: la misma). |
+| `Controls/Moss3DGlView.cs` | `OpenGlControlBase` (estructura de `GlVolumeView` de Bose): sube malla y líneas cuando cambia su versión, dibuja con prueba de profundidad, iluminación y escala viridis. |
+| `Controls/Moss3DView.cs` | Encima de la anterior: ejes con marcas y títulos, barra de color, cabecera, mensajes y el ratón (arrastrar, rueda, doble clic). |
 | `Layers/*` | Vistas del panel derecho de la simulación (`SpectrumLayer`, `Moss3DLayer`), como las capas de Bose. |
 
 Flujo de la simulación: un control cambia → `ParametersChanged` → `BuildRequest()` →
@@ -245,9 +251,55 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
   masas atómicas de `elements.json`.
 - Validación: sin ventana (proyecto de consola) y con ventana sobre la β-hematina (doblete libre con
   razón: χ²ν 31,9 → 1,088, 95 % dentro de ±2σ; «Identificar» da «ninguno encaja», como debe, porque
-  no está en la biblioteca). Motor: 142 comprobaciones (145 con `MOSS_SPECTRA` apuntando a la
+  no está en la biblioteca). Motor: 163 comprobaciones (166 con `MOSS_SPECTRA` apuntando a la
   carpeta de los espectros reales).
 
 ### 1. Mössbauer 3D
 
-Sin definir todavía. Ver la documentación de `Layers/Moss3DLayer.cs`.
+La tercera dimensión es la **temperatura**: la superficie I(v, T).
+
+**Motor (hecho, 2026-12-03):** orden `temperature_scan` (`engine/src/engine_thermal.cpp`,
+`docs/protocolo.md`). Es una petición `spectrum` más `temperature` (lista o `{min, max, steps}`),
+`reference_temperature` (300), `external_field` y `external_theta`. A cada temperatura y sitio
+aplica f(T) de Debye, IS + Doppler de 2º orden respecto a T_ref, B(T) de Brillouin y el campo
+externo con la misma lógica que `PhysicalControls` (ferro |Bi − Be|, AF √(Bi² + Be²), orientado si
+Be > 0 y no es AF ordenado). Datos de cristal de `material_physics.json` o del bloque `thermal` del
+sitio (`debye`, `spin`, `order_temperature`, `field_0K`, `order`, `oriented_beta`). Devuelve
+`intensity[T][v]`, `baseline`, `area`, `depth` y, por sitio, f, IS, B interno, B y `oriented` a cada
+T. 16 comprobaciones nuevas; 100 temperaturas en 0,1–0,2 s.
+
+**Interfaz (hecha, 2026-12-03, OpenGL):** Vista → «Mössbauer 3D (temperatura)». Panel derecho:
+superficie 3D arriba (`Moss3DGlView` + `Moss3DView` encima, en la misma celda) y, abajo, la curva
+elegida frente a T con el corte. Sección «Mössbauer 3D»: T mínima (4 K), máxima (1100 K),
+temperaturas (100), altura, «Espectros sobre la superficie», curva (área, profundidad, f, campo
+—en el núcleo e interno—, IS) y «Vista inicial».
+- Solo con los controles físicos: con los de Nexus la vista lo pide con un mensaje
+  (`BuildScanRequest()` da null). La superficie es la de la simulación ideal (sin efectos
+  experimentales).
+- Eje vertical: absorción 1 − I/I∞, normalizada a su máximo (picos hacia arriba). Color: viridis
+  con la absorción normalizada elevada a 0,6 (`Moss3DView.ColorAt` repite la fórmula del shader para
+  la barra).
+- Validación sin ventana (proyecto de consola): cada fila del barrido es el `spectrum` de
+  `BuildRequest()` con la temperatura de los controles a esa T, con diferencia máxima 1·10⁻¹⁵, en
+  hematita (polvo; 5 T a 90°, que se orienta sobre T_N), α-Fe (2 T a 30°; textura A2/A3 = 3 con la
+  muestra a 20°), magnetita (textura, razón de anchuras 1,4) y SnO₂. Con ventana: giro, zoom, corte
+  que se mueve sin recalcular, curva del campo con el spin-flop y mensaje en modo Nexus.
+- Problema resuelto: los puntos de un `LinearGradientBrush` deben ir en orden creciente de
+  posición; si no, Skia pinta un solo color.
+- OpenGL en esta máquina: Mesa, Intel Iris Xe, 4.6 Core (aparece en la barra de estado al iniciar).
+  Si falla, `Moss3DView` muestra el error en lugar de la superficie.
+
+### IS y QS del material (hecho, 2026-12-03)
+
+- Problema: con los controles físicos, el IS y el QS se quedaban en los valores por defecto (0 y 0,8
+  mm/s) con cualquier material, como en el original (`ControlesFisicos.java` tampoco los tocaba). El
+  α-Fe salía con las líneas 1-6 desplazadas +0,4 mm/s y las 3-4, −0,4 (2ε = QS con el EFG paralelo
+  al campo en polvo). El motor estaba bien.
+- Solución: `list` da `room_site` por material (huella válida a 295 K, por nombre, sin `_enriched` y
+  con los nombres de Nexus de la misma fase). `MainViewModel.ApplyMaterialSite()` pone IS y QS (y el
+  campo con los controles de Nexus) al elegir el material, al pasar a los controles físicos y con
+  «Restablecer» en modo físico; sin huella, 0 y 0. Texto bajo el isótopo (`MaterialSiteInfo`). Al
+  arrancar se conservan los valores de demostración del original (Fe2O3, 10 T, QS 0,8, modo Nexus).
+  El IS admite ahora −1 a 4 mm/s (β-Sn 2,48, SnO 2,70).
+- Validado sin ventana: α-Fe físico con líneas ±5,435/±3,145/±0,86 (centros 0,000), hematita IS 0,38
+  y QS −0,21, magnetita sitio A, Al sin huella a 0, SnO2 QS 0,55; con Nexus, α-Fe 33 T simétrico.

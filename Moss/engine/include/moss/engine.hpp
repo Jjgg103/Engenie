@@ -4,7 +4,7 @@
 // Petición:  {"id": <opcional>, "command": "<orden>", ...parámetros}
 // Respuesta: {"id": <el mismo>, "ok": true, "result": {...}}  o  {"id": ..., "ok": false, "error": "..."}
 //
-// Órdenes: "version", "list", "spectrum", "fit", las del análisis de espectros experimentales
+// Órdenes: "version", "list", "spectrum", "temperature_scan", "fit", las del análisis de espectros experimentales
 // ("prepare", "analyze", "refine", "compare", "identify") y las de la sesión del editor de componentes,
 // "session_*" (ver docs/protocolo.md).
 #include "moss/fingerprints.hpp"
@@ -37,6 +37,7 @@ private:
     Json commandList() const;
     Json commandSpectrum(const Json& req) const;
     Json commandFit(const Json& req) const;   // engine_fit.cpp
+    Json commandTemperatureScan(const Json& req) const;   // engine_thermal.cpp (Mössbauer 3D)
     Json commandSession(const std::string& cmd, const Json& req) const;   // engine_session.cpp
 
     // Análisis de espectros experimentales (engine_analysis.cpp)

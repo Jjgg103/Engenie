@@ -5,7 +5,9 @@
 #include "moss/transmission.hpp"
 #include "moss/velocity.hpp"
 
+#include <cmath>
 #include <fstream>
+#include <map>
 #include <iterator>
 #include <stdexcept>
 
@@ -38,6 +40,8 @@ Json Engine::handle(const Json& request) const {
             result = commandList();
         } else if (cmd == "spectrum") {
             result = commandSpectrum(request);
+        } else if (cmd == "temperature_scan") {
+            result = commandTemperatureScan(request);
         } else if (cmd == "fit") {
             result = commandFit(request);
         } else if (cmd == "prepare") {
@@ -68,8 +72,50 @@ Json Engine::commandList() const {
     Json out = Json::object();
     Json isos = Json::object();
     for (const auto& [name, iso] : isotopes_.all()) isos[name] = iso.toJson();
+    // Sitio a temperatura ambiente de la huella de cada material (data/fingerprints.txt): los valores
+    // con los que la interfaz inicia IS y QS al elegir el material. Se busca por el nombre, sin
+    // "_enriched" y por los nombres de Nexus de la misma fase (hematite = Fe2O3...).
+    std::vector<analysis::Fingerprint> prints;
+    if (!fingerprintLibrary_.empty()) {
+        try { prints = analysis::parseFingerprints(fingerprintLibrary_, physics_); } catch (const std::exception&) {}
+    }
+    auto roomSite = [&](std::string name) -> Json {
+        static const std::map<std::string, std::string> alias = {
+            {"hematite", "Fe2O3"}, {"magnetite", "Fe3O4"}, {"permalloy", "Py"},
+            {"stainless_steel", "SS_enriched"}, {"SS", "SS_enriched"}};
+        const std::string suffix = "_enriched";
+        std::vector<std::string> names{name};
+        if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0)
+            names.push_back(name.substr(0, name.size() - suffix.size()));
+        for (size_t k = 0, n = names.size(); k < n; ++k)
+            if (auto a = alias.find(names[k]); a != alias.end()) names.push_back(a->second);
+        const analysis::Fingerprint* best = nullptr;
+        for (const auto& n : names) {
+            for (const auto& f : prints) {
+                if (f.material != n || f.sites.empty()) continue;
+                if (f.validity.first > 295.0 || f.validity.second < 295.0) continue;
+                if (!best || std::fabs(f.tRef - 295.0) < std::fabs(best->tRef - 295.0)) best = &f;
+            }
+            if (best) break;
+        }
+        if (!best) return Json();
+        const auto& site = best->sites.front();
+        Json j = Json::object();
+        j["fingerprint"] = best->name;
+        j["temperature"] = best->tRef;
+        j["type"] = analysis::typeName(site.type);
+        j["isomer"] = site.p[analysis::IS];
+        j["quadrupole"] = site.type == analysis::Type::Singlet ? 0.0 : site.p[analysis::QS];
+        j["magnetic_field"] = site.type == analysis::Type::Sextet ? site.p[analysis::Field] : 0.0;
+        j["sites"] = double(best->sites.size());
+        return j;
+    };
     Json mats = Json::object();
-    for (const auto& [name, m] : materials_.all()) mats[name] = m.toJson();
+    for (const auto& [name, m] : materials_.all()) {
+        Json mj = m.toJson();
+        if (Json r = roomSite(name); r.isObject()) mj["room_site"] = r;
+        mats[name] = mj;
+    }
     out["isotopes"] = isos;
     out["materials"] = mats;
     return out;

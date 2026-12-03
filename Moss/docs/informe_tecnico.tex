@@ -55,7 +55,7 @@ la librería Nexus, para servir a una nueva interfaz en C\#. Implementa con fís
 \end{itemize}
 Todo se expone por JSON, con el ejecutable \texttt{moss\_cli} o con la biblioteca compartida
 \texttt{libmossengine}, que lleva un binding de C\#. El informe recoge las decisiones, la física,
-el proceso y la validación: 142 comprobaciones automáticas (145 con los espectros reales). Entre ellas, 29 espectros de Nexus 2.0,
+el proceso y la validación: 163 comprobaciones automáticas (166 con los espectros reales). Entre ellas, 29 espectros de Nexus 2.0,
 que coinciden en menos de $2\cdot10^{-5}$, y 22 análisis del Interactive\_Moss original, que
 coinciden en menos de $0{,}01\sigma$. La interfaz en C\# (Avalonia) usa el motor en el mismo
 proceso. La \emph{Guía técnica} (\archivo{guia\_tecnica.pdf}) explica cada parámetro de la interfaz,
@@ -250,7 +250,7 @@ por caso con Nexus para fijar las convenciones que su documentación no deja cla
 
 \section{Validación}
 
-\archivo{engine/tests/validation.cpp} hace 142 comprobaciones (145 con los espectros reales, con
+\archivo{engine/tests/validation.cpp} hace 163 comprobaciones (166 con los espectros reales, con
 \texttt{MOSS\_SPECTRA} apuntando a su carpeta). Las 51 del modelo directo son:
 \begin{itemize}
 \item piezas numéricas: Clebsch–Gordan, ortogonalidad, Jacobi frente a $VDV^\dagger$,
@@ -300,6 +300,13 @@ Las seis comprobaciones añadidas con la interfaz son: la razón de ensanchamien
 un sextete fino miden $7\Gamma_0$ y las 3 y 4 no cambian, un doblete con $r=1{,}5$ tiene la línea
 alta $1{,}5$ veces más ancha, \texttt{identify} reconoce $\alpha$-Fe + hematita con sus fracciones y
 rechaza un doblete que no existe en la biblioteca.
+Otras cinco comprueban \texttt{list}: el sitio a temperatura ambiente de la huella de cada material
+(\texttt{room\_site}: el $\alpha$-Fe con IS 0, $2\varepsilon$ 0 y 33\,T, la hematita enriquecida con
+la huella de la hematita sobre la transición de Morin, nada sin huella) y que con QS $=0$ el sextete
+del $\alpha$-Fe es simétrico, mientras que con QS $=0{,}8$ las líneas 1 y 6 se desplazan QS/2.
+Con ese sitio la interfaz inicia el IS y el QS al elegir un material; antes se quedaban en 0 y
+0,8\,mm/s con cualquiera (como en el original), y el $\alpha$-Fe de los controles físicos salía
+asimétrico.
 
 
 \section{Ajuste}
@@ -467,6 +474,9 @@ físicos (Debye, Brillouin, razones de áreas) viven en la interfaz, como en el 
   bandas de $\pm2\sigma$, $\chi^2_\nu$ y el porcentaje dentro sigue en tiempo real al editor, a la
   propuesta, al refinamiento o a la descomposición.
 \item \textbf{Solapamiento}: fases de la simulación combinadas en una muestra de varias capas.
+\item \textbf{Mössbauer 3D}: la superficie de absorción frente a la velocidad y la temperatura en
+  OpenGL, sobre \texttt{temperature\_scan}, con el espectro de la temperatura de los controles
+  físicos y una curva frente a $T$ (área, profundidad, $f$, campo, IS).
 \end{itemize}
 El desdoblamiento cuadrupolar admite signo ($-4$ a 4\,mm/s, QS $=eQV_{zz}/2$): no cambia un doblete
 de polvo, pero sí un sextete (desplazamiento $2\varepsilon$) o una muestra con textura. El
@@ -474,9 +484,46 @@ ensanchamiento se da en múltiplos de $\Gamma_0$ desde 1. \archivo{docs/interfaz
 organización, las pruebas y los problemas resueltos; la \emph{Guía técnica}, el significado de
 cada control.
 
+\section{Mössbauer 3D: barrido en temperatura}
+
+La tercera dimensión de la vista Mössbauer 3D es la temperatura. La física con la que la
+temperatura cambia el espectro estaba en la interfaz (\archivo{MossbauerPhysics.cs}, port de
+\archivo{FisicaMossbauer.java}) y en el análisis del motor (\archivo{analysis\_math.cpp}, las mismas
+fórmulas para pasar las huellas a otra temperatura). Para la vista 3D se lleva al motor con la orden
+\texttt{temperature\_scan} (\archivo{engine\_thermal.cpp}): así la superficie entera es una sola
+petición, se calcula en paralelo y queda disponible para cualquier cliente.
+
+\textbf{Decisiones.} Cada temperatura es una petición \texttt{spectrum} en la que se sustituyen
+$f$, el IS, el campo y, si el campo externo orienta la muestra, la orientación del sitio; así todo
+lo del modelo directo (distribuciones, restricciones, barridos, fuente) vale igual y la superficie
+coincide exactamente con los espectros 2D. Los datos de cristal salen de
+\archivo{material\_physics.json} (al que se lee ahora también el campo a 0\,K y el tipo de orden) o
+del bloque \texttt{thermal} de cada sitio, para materiales propios y para lo que la interfaz edite en
+sus controles. Sin temperatura de Debye, $f$ e IS no cambian: no se inventa un $\theta_D$ (la
+interfaz usa 300\,K por defecto y lo puede enviar). Las anchuras de las distribuciones no cambian
+con $T$. La respuesta trae, además de $I(v,T)$, el área y la profundidad de absorción y los
+parámetros de cada sitio a cada temperatura, para dibujar las curvas $f(T)$, $B(T)$ e IS$(T)$ junto a
+la superficie.
+
+\textbf{Validación} (16 comprobaciones): a una temperatura, el espectro es el de \texttt{spectrum}
+con $f$, IS y $B$ calculados aparte con las funciones de \archivo{analysis\_math.cpp}; $f$ y $B$
+bajan al calentar, $B(0)=33{,}9$\,T y $B=0$ sobre Curie en el $\alpha$-Fe; el IS es el del sitio a
+$T_\text{ref}$; el área baja con $f$; con campo externo, la hematita no se orienta bajo $T_N$
+($\sqrt{B_i^2+B_e^2}$) y sí sobre ella, y el $\alpha$-Fe da $|B_i-B_e|$ orientado, igual que el sitio
+sin polvo con $\theta$ del campo; datos propios en \texttt{thermal}; un material sin datos de cristal
+no cambia; el cálculo en paralelo es idéntico al de un hilo; errores claros. Rendimiento: 100
+temperaturas de 512 canales en 0,1--0,2\,s.
+
+\textbf{Vista.} La interfaz dibuja la superficie en OpenGL (\archivo{Moss3DGlView.cs}, con la
+estructura del \archivo{GlVolumeView} de Bose) y, encima, los ejes con la misma proyección
+(\archivo{Moss3DView.cs}). Solo con los controles físicos: la petición es la del espectro 2D con el
+IS de 300\,K, sin $f$ ni campo propios y con el cristal de los controles en \texttt{thermal}. Se
+comprobó sin ventana que cada fila coincide con el espectro 2D de la interfaz a esa temperatura
+($10^{-15}$) en seis casos, entre ellos la hematita con 5\,T, que se orienta al pasar $T_N$.
+
 \section{Siguiente}
 
-La vista Mössbauer 3D de la simulación, todavía sin definir. No hace falta implementar lo de Nexus
+Lo que se decida después de la vista Mössbauer 3D. No hace falta implementar lo de Nexus
 que Interactive\_Moss no usa: ensanchamiento gaussiano, textura, factor de la fuente distinto de 1
 y filtrado temporal.
 
