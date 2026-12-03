@@ -215,7 +215,9 @@ latencia mediana del control a la pantalla 9–22 ms.
   Interactive, con su ajuste.
 - **Libertad total** (en «Verificación»): «Proponer» abre el editor sin componentes sobre el espectro
   calibrado para ajustarlo con componentes propias, «Identificar» busca el material que les
-  corresponde (orden `identify`) y «Guardar ajuste…» lo exporta. Una gráfica de residuos
+  corresponde (orden `identify`), «Guardar ajuste…» lo exporta y «Guardar huella…» guarda las
+  componentes elegidas (de la propuesta o del editor) como material nuevo de la biblioteca, en
+  `HuellasUsuario.txt`. Una gráfica de residuos
   (N − ajuste)/σ sigue en tiempo real al editor, a la propuesta, al refinamiento o a la
   descomposición.
 - Ensanchamiento en múltiplos de la anchura natural Γ₀ = ħ/τ (desde 1), razón de ensanchamientos

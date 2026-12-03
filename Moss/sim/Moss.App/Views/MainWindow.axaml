@@ -558,9 +558,14 @@
                           HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                           ToolTip.Tip="{Binding RestoreTip}" />
                 </Grid>
-                <Button Content="💾  Guardar ajuste…" Click="OnSaveFit" Margin="0,6,0,0"
-                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                        ToolTip.Tip="Guarda las componentes con sus parámetros y errores, y las columnas velocidad, datos, modelo, residuos y cada componente" />
+                <Grid ColumnDefinitions="*,8,*" Margin="0,6,0,0">
+                  <Button Content="Guardar ajuste…" Click="OnSaveFit"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                          ToolTip.Tip="Guarda las componentes con sus parámetros y errores, y las columnas velocidad, datos, modelo, residuos y cada componente" />
+                  <Button Grid.Column="2" Content="Guardar huella…" Click="OnSaveFingerprint" IsEnabled="{Binding HasComponents}"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                          ToolTip.Tip="Guarda las componentes elegidas como un material nuevo de la biblioteca de huellas (IS, QS/2ε y B con sus errores y la razón de áreas), para que «Calibrar» e «Identificar» lo reconozcan" />
+                </Grid>
                 <TextBlock Classes="help" Text="{Binding FitText}" />
               </StackPanel>
             </Border>

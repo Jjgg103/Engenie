@@ -1406,6 +1406,13 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         return list;
     }
 
+    /// <summary>Temperatura de la medida (la del control «Temperatura»): la de los valores de una huella.</summary>
+    public double MeasurementTemperature => Temperature.Value;
+
+    /// <summary>Una etiqueta por componente, en el orden de <see cref="IdentifyComponents"/>.</summary>
+    public string[] ComponentLabels() =>
+        _components.Select((c, i) => $"{i + 1} · {TypeName(Shape(c))} — {c.Phase}").ToArray();
+
     /// <summary>
     /// El ajuste como texto: las componentes con sus parámetros (y errores del último ajuste), las
     /// restricciones, la línea base y χ², y las columnas velocidad, datos, modelo, residuos y cada

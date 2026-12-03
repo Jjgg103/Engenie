@@ -452,6 +452,17 @@ Es el camino inverso: el usuario propone las componentes y Moss busca el materia
     base, $\Gz$), los parámetros de cada componente con sus errores, las restricciones, el modelo
     JSON completo y las columnas velocidad, datos, modelo, residuo y cada componente. Funciona
     también con el editor normal.
+  \item \boton{Guardar huella\ldots}: las componentes elegidas como un material nuevo de la
+    biblioteca, en \texttt{HuellasUsuario.txt} (el mismo archivo y formato que \boton{Añadir a la
+    biblioteca}): un sitio por componente (singlete IS; doblete IS $|$QS$|$; sextete IS $2\varepsilon$
+    $B$) con los errores del último ajuste, que no bajan de 0.04\,mm/s en IS, 0.06\,mm/s en QS y
+    0.6\,T en $B$ (la variación entre muestras), y con varias componentes su razón de áreas
+    (\texttt{@peso}). Pide nombre, fórmula (opcional), la temperatura de los valores (por defecto, la
+    del control «Temperatura») y la densidad (opcional). Necesita los IS respecto al patrón del
+    isótopo y la escala exacta: en \boton{Editar componentes} siempre (parte del refinamiento, con
+    $k$ y $\delta$ fijados); en la propuesta, solo si al pulsar \boton{Proponer} la referencia no era
+    libre y la escala era exacta. En la propuesta, después vuelve a identificar, y el material nuevo
+    debería salir.
 \end{enumerate}
 
 \begin{nota}[Errores en «Identificar»]

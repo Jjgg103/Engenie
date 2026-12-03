@@ -64,6 +64,7 @@ public sealed partial class VerificationViewModel : ObservableObject
             {
                 OnPropertyChanged(nameof(CanIdentify));
                 OnPropertyChanged(nameof(CanSaveFit));
+                OnPropertyChanged(nameof(CanSaveFingerprint));
                 if (!Editor.IsOpen || !Editor.IsFreeMode) ClearIdentification();
             }
         };
@@ -432,7 +433,11 @@ public sealed partial class VerificationViewModel : ObservableObject
         OnPropertyChanged(nameof(HasIdentification));
         OnPropertyChanged(nameof(HasIdentificationRows));
     }
-    partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanIdentify));
+    partial void OnIsBusyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanIdentify));
+        OnPropertyChanged(nameof(CanSaveFingerprint));
+    }
 
     /// <summary>Desplazamiento δ que se sumó a las velocidades de la propuesta (NaN: la referencia es libre).</summary>
     private double _freeShift = double.NaN;
@@ -967,46 +972,44 @@ public sealed partial class VerificationViewModel : ObservableObject
         var list = new List<(string, double)>();
         var comps = m["components"]!.AsArray();
         for (int i = 0; i < comps.Count; i++)
-        {
-            if (assigned.Contains(i)) continue;
-            var c = comps[i]!;
-            string type = c["type"]!.ToString();
-            // La incertidumbre de una huella nueva no baja de la mínima (la variación entre muestras)
-            string isS = WithUncertainty(k * Num(c["isomer"]?["value"]) + delta, Math.Max(k * Num(c["isomer"]?["error"]), 0.04), 2);
-            string qS = WithUncertainty(k * Num(c["quadrupole"]?["value"]), Math.Max(k * Num(c["quadrupole"]?["error"]), 0.06), 2);
-            string text = type switch
-            {
-                "singlet" => "singlete " + isS,
-                "doublet" or "doublet_dist" => "doblete " + isS + " " + qS,
-                _ => "sextete " + isS + " " + qS + " " +
-                     WithUncertainty(k * Num(c["magnetic_field"]?["value"]), Math.Max(k * Num(c["magnetic_field"]?["error"]), 0.6), 1),
-            };
-            list.Add((text, Num(c["fraction"]?["value"])));
-        }
+            if (!assigned.Contains(i)) list.Add((SiteText(comps[i]!, k, delta), Num(comps[i]!["fraction"]?["value"])));
         return list;
     }
 
     /// <summary>
-    /// Añade los componentes sin identificar a <see cref="UserFingerprints"/> (mismo formato que
-    /// data/fingerprints.txt) y vuelve a calibrar. Devuelve la línea escrita.
+    /// Un sitio de huella («singlete IS», «doblete IS QS», «sextete IS 2ε B») de una componente como
+    /// las de <c>analyze</c> o <c>identify</c>, con la escala k y la referencia δ aplicadas.
     /// </summary>
-    public async Task<string> AddToLibrary(string name, string formula, double? density)
+    private static string SiteText(JsonNode c, double k, double delta)
     {
-        var m = SelectedModel()!;
-        var hyp = SelectedHypothesis();
-        var sites = UnidentifiedSites(m, hyp);
-        var line = new StringBuilder($"{name} = - ; {_analysis!["isotope"]} ; ");
-        double total = sites.Sum(s => s.Fraction);
+        // La incertidumbre de una huella nueva no baja de la mínima (la variación entre muestras)
+        static double E(JsonNode? n) => Num(n?["error"]) is var e && !double.IsNaN(e) ? e : 0;
+        string isS = WithUncertainty(k * Num(c["isomer"]?["value"]) + delta, Math.Max(k * E(c["isomer"]), 0.04), 2);
+        string qS = WithUncertainty(k * Num(c["quadrupole"]?["value"]), Math.Max(k * E(c["quadrupole"]), 0.06), 2);
+        return c["type"]!.ToString() switch
+        {
+            "singlet" => "singlete " + isS,
+            "doublet" or "doublet_dist" => "doblete " + isS + " " + qS,
+            _ => "sextete " + isS + " " + qS + " " +
+                 WithUncertainty(k * Num(c["magnetic_field"]?["value"]), Math.Max(k * E(c["magnetic_field"]), 0.6), 1),
+        };
+    }
+
+    /// <summary>
+    /// Escribe una huella en <see cref="UserFingerprints"/> (mismo formato que data/fingerprints.txt)
+    /// y devuelve la línea. Con varios sitios, @peso es la fracción de área de cada uno.
+    /// </summary>
+    private static async Task<string> AppendFingerprint(string name, string isotope, IList<(string Text, double Fraction)> sites,
+                                                        string formula, double temperature, double? density)
+    {
+        var line = new StringBuilder($"{name} = - ; {isotope} ; ");
+        double total = sites.Sum(s => double.IsNaN(s.Fraction) ? 0 : s.Fraction);
         for (int i = 0; i < sites.Count; i++)
         {
             if (i > 0) line.Append(" | ");
             line.Append(sites[i].Text);
             if (sites.Count > 1 && total > 0) line.Append(string.Create(Inv, $" @{sites[i].Fraction / total:0.00}"));
         }
-        // La temperatura de la medida: la conocida o la que fijó el candidato
-        var opt = _analysis!["options"]!;
-        double temperature = opt["temperature"] != null ? Num(opt["temperature"])
-            : hyp != null && Num(hyp["dof"]) > 0 ? Num(hyp["temperature"]) : double.NaN;
         var options = new List<string>();
         if (!double.IsNaN(temperature)) options.Add(string.Create(Inv, $"T={temperature:0.0}"));
         if (density is { } d) options.Add(string.Create(Inv, $"densidad={d:0.000}"));
@@ -1017,8 +1020,70 @@ public sealed partial class VerificationViewModel : ObservableObject
         if (!System.IO.File.Exists(UserFingerprints))
             await System.IO.File.WriteAllTextAsync(UserFingerprints, "# Huellas añadidas desde Moss (mismo formato que data/fingerprints.txt)\n");
         await System.IO.File.AppendAllTextAsync(UserFingerprints, line + "\n");
-        await Analyze();   // ahora debería coincidir
         return line.ToString();
+    }
+
+    /// <summary>
+    /// Añade los componentes sin identificar a <see cref="UserFingerprints"/> (mismo formato que
+    /// data/fingerprints.txt) y vuelve a calibrar. Devuelve la línea escrita.
+    /// </summary>
+    public async Task<string> AddToLibrary(string name, string formula, double? density)
+    {
+        var m = SelectedModel()!;
+        var hyp = SelectedHypothesis();
+        // La temperatura de la medida: la conocida o la que fijó el candidato
+        var opt = _analysis!["options"]!;
+        double temperature = opt["temperature"] != null ? Num(opt["temperature"])
+            : hyp != null && Num(hyp["dof"]) > 0 ? Num(hyp["temperature"]) : double.NaN;
+        string line = await AppendFingerprint(name, _analysis!["isotope"]!.ToString(), UnidentifiedSites(m, hyp), formula, temperature, density);
+        await Analyze();   // ahora debería coincidir
+        return line;
+    }
+
+    /// <summary>
+    /// Lo que «Guardar como huella…» guardaría del editor o de la propuesta: un sitio por componente
+    /// (con sus errores del último ajuste) y, en <c>Problem</c>, por qué no se puede si los IS no
+    /// están respecto al patrón del isótopo o la escala de velocidad no es exacta.
+    /// </summary>
+    public sealed record EditorFingerprint(string[] Labels, string[] Sites, double[] Fractions, string? Problem,
+                                           string SuggestedName, string Formula, double Temperature);
+
+    public bool CanSaveFingerprint => Editor.IsOpen && Editor.HasComponents && !IsBusy;
+
+    public EditorFingerprint? PendingEditorFingerprint()
+    {
+        if (!Editor.IsOpen || !Editor.HasComponents || File == null) return null;
+        var comps = Editor.IdentifyComponents();
+        string? problem = null;
+        if (Editor.IsFreeMode)
+        {
+            // «Editar componentes» parte del refinamiento, con la escala y la referencia ya fijadas;
+            // la propuesta, solo si se conocían al abrirla
+            bool scaleExact = !PerChannel ? ScaleIndex == 0 : !IsVmax || ScaleIndex == 0;
+            if (double.IsNaN(_freeShift))
+                problem = "La referencia del IS es libre: los IS de la propuesta no están respecto al patrón del isótopo. Indique la fuente o la referencia y vuelva a «Proponer».";
+            else if (!scaleExact)
+                problem = "La escala de velocidad no es exacta: IS, QS y B están en unidades medidas. Calibre el espectro (α-Fe o .cal) o indique la velocidad máxima exacta y vuelva a «Proponer».";
+        }
+        return new EditorFingerprint(Editor.ComponentLabels(), comps.Select(c => SiteText(c!, 1, 0)).ToArray(),
+            comps.Select(c => Num(c!["fraction"])).ToArray(), problem,
+            System.IO.Path.GetFileNameWithoutExtension(File.Path), Formula.Trim(), Editor.MeasurementTemperature);
+    }
+
+    /// <summary>
+    /// «Guardar como huella…»: las componentes elegidas del editor como un material nuevo de
+    /// <see cref="UserFingerprints"/>. En la propuesta, vuelve a identificar (ahora debería coincidir).
+    /// </summary>
+    public async Task<string> SaveEditorFingerprint(string name, string formula, double temperature, double? density,
+                                                    IReadOnlyList<int> selected)
+    {
+        var p = PendingEditorFingerprint() ?? throw new InvalidOperationException("No hay componentes abiertas.");
+        if (p.Problem != null) throw new InvalidOperationException(p.Problem);
+        var sites = selected.Select(i => (p.Sites[i], p.Fractions[i])).ToList();
+        if (sites.Count == 0) throw new InvalidOperationException("Elija al menos una componente.");
+        string line = await AppendFingerprint(name, Isotope, sites, formula, temperature, density);
+        if (CanIdentify) await Identify();
+        return line;
     }
 
     // ───── Gráfica ─────

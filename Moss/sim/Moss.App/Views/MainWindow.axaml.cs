@@ -313,6 +313,98 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// «Guardar como huella…» del editor o de la propuesta: qué componentes, nombre, fórmula,
+    /// temperatura de los valores y densidad del material nuevo.
+    /// </summary>
+    private async void OnSaveFingerprint(object? sender, RoutedEventArgs e)
+    {
+        const string title = "Guardar como huella";
+        var v = _vm?.Verification;
+        var pending = v?.PendingEditorFingerprint();
+        if (v == null || pending == null) return;
+        if (pending.Problem != null)
+        {
+            await Message(title, "No se puede guardar como huella: " + pending.Problem);
+            return;
+        }
+        var wrap = Avalonia.Media.TextWrapping.Wrap;
+        var checks = pending.Labels.Select((l, i) => new CheckBox
+        {
+            IsChecked = true,
+            Content = new TextBlock { Text = $"{l}: {pending.Sites[i]}", TextWrapping = wrap },
+        }).ToArray();
+        var name = new TextBox { Text = pending.SuggestedName };
+        var formula = new TextBox { Text = pending.Formula, Watermark = "opcional, para descartarlo por elementos" };
+        var temperature = new TextBox { Text = pending.Temperature.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) };
+        var density = new TextBox { Watermark = "g/cm³, opcional, para refinarlo con el modelo completo" };
+        var error = new TextBlock { Foreground = Avalonia.Media.Brushes.Salmon, TextWrapping = wrap };
+        var ok = new Button { Content = "Guardar", IsDefault = true };
+        var cancel = new Button { Content = "Cancelar", IsCancel = true };
+        var panel = new StackPanel { Margin = new Avalonia.Thickness(18), Spacing = 6 };
+        panel.Children.Add(new TextBlock { Text = "Componentes del material (con varias, @peso es su razón de áreas)", TextWrapping = wrap });
+        foreach (var c in checks) panel.Children.Add(c);
+        panel.Children.Add(new TextBlock { Text = "Nombre del material nuevo", Margin = new Avalonia.Thickness(0, 8, 0, 0) });
+        panel.Children.Add(name);
+        panel.Children.Add(new TextBlock { Text = "Fórmula química" });
+        panel.Children.Add(formula);
+        panel.Children.Add(new TextBlock { Text = "Temperatura de los valores (K)" });
+        panel.Children.Add(temperature);
+        panel.Children.Add(new TextBlock { Text = "Densidad" });
+        panel.Children.Add(density);
+        panel.Children.Add(error);
+        panel.Children.Add(new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8,
+                                            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Children = { cancel, ok } });
+        var dialog = new Window
+        {
+            Title = title, Width = 620, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Background, Content = panel,
+        };
+        static bool Number(string? text, out double x) =>
+            double.TryParse((text ?? "").Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                            System.Globalization.CultureInfo.InvariantCulture, out x);
+        bool accepted = false;
+        double t = double.NaN;
+        double? dens = null;
+        int[] selected = Array.Empty<int>();
+        cancel.Click += (_, _) => dialog.Close();
+        ok.Click += (_, _) =>
+        {
+            selected = checks.Select((c, i) => (c, i)).Where(x => x.c.IsChecked == true).Select(x => x.i).ToArray();
+            string n = name.Text?.Trim() ?? "", f = formula.Text?.Trim() ?? "";
+            if (selected.Length == 0) { error.Text = "Elija al menos una componente."; return; }
+            if (n.Length == 0 || n.IndexOfAny("=;|#+".ToCharArray()) >= 0 || f.IndexOfAny("=;|#".ToCharArray()) >= 0)
+            {
+                error.Text = "El nombre no puede estar vacío ni contener = ; | # +, ni la fórmula = ; | #";
+                return;
+            }
+            if (!Number(temperature.Text, out t) || !(t > 0))
+            {
+                error.Text = "La temperatura debe ser un número positivo (K).";
+                return;
+            }
+            dens = null;
+            if (!string.IsNullOrWhiteSpace(density.Text))
+            {
+                if (!Number(density.Text, out var d) || !(d > 0)) { error.Text = "La densidad debe ser un número positivo (g/cm³)."; return; }
+                dens = d;
+            }
+            accepted = true;
+            dialog.Close();
+        };
+        await dialog.ShowDialog(this);
+        if (!accepted) return;
+        try
+        {
+            string line = await v.SaveEditorFingerprint(name.Text!.Trim(), formula.Text?.Trim() ?? "", t, dens, selected);
+            await Message(title, $"Añadido a {VerificationViewModel.UserFingerprints}:\n{line}");
+        }
+        catch (Exception ex)
+        {
+            await Message(title, "No se pudo guardar: " + ex.Message);
+        }
+    }
+
     private Task Message(string title, string text)
     {
         var close = new Button { Content = "Aceptar", IsDefault = true, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right };

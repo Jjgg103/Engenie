@@ -51,8 +51,8 @@ pantalla), motor 6 ms (10 ms con QS σ, 21 sitios), dibujo < 1 ms, latencia medi
 | `ViewModels/ParameterItem.cs` | Un parámetro continuo: deslizador más casilla numérica (`BoxValue` en `decimal`), `IsVisible`, `IsEnabled` y el evento `Changed`. La plantilla está en `MainWindow.axaml` (`Window.DataTemplates`). |
 | `ViewModels/PhysicalControls.cs` | Controles físicos, port de `ControlesFisicos.java`: entorno, cristal, áreas de los picos y su sincronización (A2/A3 ligado al ángulo del campo externo cuando orienta la muestra). |
 | `Physics/MossbauerPhysics.cs` | Port de `FisicaMossbauer.java`: Debye (f y Doppler de 2º orden), Brillouin y razones de áreas. |
-| `ViewModels/VerificationViewModel.cs` | Verificación, port de `VentanaEspectroCargado` y `PanelDatosExperimentales`: petición común de `analyze`, `refine` y `compare`, filas de las tablas, veredicto, detalle, refinamiento, comparación y «Añadir a la biblioteca». Abre y cierra el editor (`EditCommand`, `Editor.Close()` al cargar, calibrar, refinar, comparar o elegir otro candidato). «Libertad total»: `ProposeCommand`, `IdentifyCommand` (tabla `Identifications`) y los residuos de la gráfica de abajo (`CurrentResiduals`). |
-| `ViewModels/EditorViewModel.cs` | Editor de componentes, port de `EditorComponentes.java` sobre `session_*`: componentes, modos Nexus / Físico / Simple, «libre», «Ajustar libres», «Restaurar», restricciones («Ligar»), añadir y quitar componentes, y su gráfica. También la propuesta de «Libertad total» (`OpenFree`, `IsFreeMode`, `ScaleToData`), los errores del último ajuste (`_errors`), `Residuals()`, `IdentifyComponents()` y `ExportText()` («Guardar ajuste…»). |
+| `ViewModels/VerificationViewModel.cs` | Verificación, port de `VentanaEspectroCargado` y `PanelDatosExperimentales`: petición común de `analyze`, `refine` y `compare`, filas de las tablas, veredicto, detalle, refinamiento, comparación y «Añadir a la biblioteca». «Guardar huella…» del editor: `PendingEditorFingerprint()` (sitios, áreas y, en `Problem`, por qué no se puede) y `SaveEditorFingerprint()`; las dos comparten `SiteText()` y `AppendFingerprint()`. Abre y cierra el editor (`EditCommand`, `Editor.Close()` al cargar, calibrar, refinar, comparar o elegir otro candidato). «Libertad total»: `ProposeCommand`, `IdentifyCommand` (tabla `Identifications`) y los residuos de la gráfica de abajo (`CurrentResiduals`). |
+| `ViewModels/EditorViewModel.cs` | Editor de componentes, port de `EditorComponentes.java` sobre `session_*`: componentes, modos Nexus / Físico / Simple, «libre», «Ajustar libres», «Restaurar», restricciones («Ligar»), añadir y quitar componentes, y su gráfica. También la propuesta de «Libertad total» (`OpenFree`, `IsFreeMode`, `ScaleToData`), los errores del último ajuste (`_errors`), `Residuals()`, `IdentifyComponents()` (también para «Guardar huella…», con `ComponentLabels()` y `MeasurementTemperature`) y `ExportText()` («Guardar ajuste…»). |
 | `ViewModels/EditorParameter.cs` | Una fila del editor: deslizador con el intervalo alrededor del valor (`Show`), casilla que amplía el intervalo si se escribe fuera, «libre» y «ligado». Plantilla en `MainWindow.axaml`. |
 | `ViewModels/OverlapViewModel.cs` | Solapamiento de fases, port de `VentanaSolapamiento`: `OverlapPhase` (la petición de la simulación al pulsar «Añadir al solapamiento»), fracciones, espesor total, intervalo, una petición `spectrum` con `per_layer`, tabla de áreas y profundidades, vistas y exportación. |
 | `Simulation/SessionChannel.cs` | Peticiones a la sesión, de una en una: `Submit` (`session_set`, la última gana) y `RunAsync` (ajustar, añadir, ligar…, después del cambio pendiente). |
@@ -138,7 +138,7 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
 - **Sin ventana**: un proyecto de consola en una carpeta temporal con
   `<ProjectReference Include=".../Moss.App/Moss.App.csproj" />` puede crear `MainViewModel` o
   `VerificationViewModel` (este con un `MossEngine` propio) y llamar a `BuildRequest()` o
-  `await vm.AnalyzeCommand.ExecuteAsync(null)`. Para que «Añadir a la biblioteca» no escriba en la
+  `await vm.AnalyzeCommand.ExecuteAsync(null)`. Para que «Añadir a la biblioteca» o «Guardar huella…» no escriban en la
   carpeta del usuario: `XDG_DATA_HOME=/carpeta/temporal`.
 - **Con ventana** (X11): lanzar con `timeout`, buscar la ventana con
   `xwininfo -root -tree | grep 'Moss — Simulador'`, capturarla con `import -window <id>` (la captura
@@ -193,7 +193,15 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
 - La tabla de refinamiento de la parte de abajo es la del candidato al abrir el editor; no sigue a
   los cambios del editor.
 - Guardar el modelo editado: hecho con «Guardar ajuste…» (texto con parámetros, errores, modelo
-  JSON y columnas). Guardarlo como huella sigue pendiente si hace falta.
+  JSON y columnas). Como huella: «Guardar huella…» (`MainWindow.OnSaveFingerprint`), con un
+  diálogo para elegir las componentes (con «Editar componentes» el modelo puede mezclar fases ya
+  conocidas), nombre, fórmula, temperatura y densidad. En la propuesta solo si los IS están
+  respecto al patrón y la escala es exacta (si no, un mensaje lo explica); en el editor normal
+  siempre, porque el modelo del refinamiento ya lleva k·v + δ. Probado sin ventana (los dos
+  modos, referencia libre y conocida; «Calibrar» e «Identificar» reconocen la huella nueva;
+  «Añadir a la biblioteca» escribe la misma línea que antes de compartir el código) y en la ventana.
+- Al probar con `git stash`: el proyecto de prueba vuelve a compilar `Moss.App` sin los cambios;
+  recompilar después antes de lanzar la ventana.
 
 ### Notas del solapamiento (hecho)
 
