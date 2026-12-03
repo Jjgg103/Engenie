@@ -46,25 +46,37 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             "Más espesor, más saturación: las áreas de las líneas se igualan");
         SampleAngle = new ParameterItem("angle", "Ángulo de la muestra", "°", 0, 80, 0, 0.1, "0.0",
             "Inclinación: ángulo entre la normal de la muestra y el haz (espesor efectivo d / cos ψ)");
-        SampleParameters = new[] { Thickness, SampleAngle };
+        Mass = new ParameterItem("mass", "Masa de la muestra", "mg", 0.1, 2000, 50, 0.1, "0.0",
+            "Masa del polvo o de la pastilla repartida en el portamuestras: espesor equivalente = m / (ρ · área)");
+        HolderDiameter = new ParameterItem("holder", "Diámetro del portamuestras", "mm", 1, 50, 13, 0.1, "0.0",
+            "Diámetro de la zona que cubre la muestra (área π·D²/4)");
+        Mass.IsVisible = HolderDiameter.IsVisible = false;
+        SampleParameters = new[] { Thickness, Mass, HolderDiameter, SampleAngle };
 
         Field = new ParameterItem("magnetic_field", "Campo magnético", "T", 0, 55, 10, 0.1, "0.0");
         Lamb = new ParameterItem("lamb_moessbauer", "Lamb–Mössbauer f", "", 0, 1, 0.75, 0.01);
         Theta = new ParameterItem("magnetic_theta", "Campo θ", "°", 0, 180, 0, 0.1, "0.0",
             "Ángulo del campo con el haz");
         Isomer = new ParameterItem("isomer", "Isomer shift", "mm/s", -1, 2, 0, 0.01);
-        Quadrupole = new ParameterItem("quadrupole", "Quadrupole", "mm/s", 0, 4, 0.8, 0.01);
+        Quadrupole = new ParameterItem("quadrupole", "Cuadrupolar QS = eQV_zz/2", "mm/s", -4, 4, 0.8, 0.01, "0.00",
+            "Desdoblamiento cuadrupolar con signo: el de V_zz, la componente principal del gradiente de campo eléctrico. " +
+            "En un doblete de polvo el signo no se ve (las dos líneas son iguales); se ve con campo magnético (2ε), " +
+            "con textura o en un monocristal, y con η > 0 depende también de los ángulos");
         QsSigma = new ParameterItem("qs_sigma", "QS σ", "mm/s", 0, 0.5, 0, 0.01, "0.00",
             "Distribución gaussiana del desdoblamiento cuadrupolar (la de la ventana Interactive)");
         Alpha = new ParameterItem("quadrupole_alpha", "Quadrupole α", "°", 0, 360, 0, 0.1, "0.0");
         Beta = new ParameterItem("quadrupole_beta", "Quadrupole β", "°", 0, 180, 0, 0.1, "0.0");
         Gamma = new ParameterItem("quadrupole_gamma", "Quadrupole γ", "°", 0, 360, 0, 0.1, "0.0");
         Asymmetry = new ParameterItem("quadrupole_asymmetry", "Asimetría η", "", 0, 1, 0, 0.01);
-        Broadening = new ParameterItem("broadening", "Ensanchamiento", "Γ", 1, 5, 1, 0.01);
+        Broadening = new ParameterItem("broadening", "Ensanchamiento", "× Γ₀", 1, 10, 1, 0.01, "0.00",
+            "Anchura de las líneas del absorbente en múltiplos de la natural Γ₀ = ħ/τ (principio de incertidumbre, con la " +
+            "vida media τ del estado excitado; 0.097 mm/s = 4.66 neV en ⁵⁷Fe). 1 es el mínimo físico; más de 1 recoge " +
+            "inhomogeneidades, relajación, vibraciones… La fuente añade su propia anchura (otra Γ₀).");
         HyperfineParameters = new[] { Field, Lamb, Theta, Isomer, Quadrupole, QsSigma, Alpha, Beta, Gamma, Asymmetry, Broadening };
 
         foreach (var p in SampleParameters.Concat(HyperfineParameters))
             p.Changed += _ => ParametersChanged();
+        Broadening.Changed += _ => UpdateWidthReadout();
         SampleAngle.Changed += p => Physical.SampleAngle = p.Value;
 
         Frequency = new ParameterItem("frequency", "Frecuencia", "Hz", 1, 100, 25, 1, "0",
@@ -95,7 +107,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
         Layers = new ObservableCollection<IMossLayer> { SpectrumLayer, Moss3DLayer };
         _selectedLayer = SpectrumLayer;
-        foreach (var name in new[] { "Isótopo", "Líneas", "Espesor efectivo tₐ", "Fuera de resonancia e^(−μd)",
+        foreach (var name in new[] { "Isótopo", "Anchura natural Γ₀ = ħ/τ", "Anchura del absorbente Γ", "Líneas",
+                                     "Espesor efectivo tₐ", "Fuera de resonancia e^(−μd)",
                                      "Motor (último)", "Motor (medio)", "Dibujo", "Latencia control → pantalla",
                                      "Espectros / s", "Descartados" })
             Readouts.Add(new ReadoutItem(name));
@@ -163,8 +176,68 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         double field = IsPhysical ? Physical.FieldAngle.Value : Theta.Value;
         double normal = Math.Abs(field - SampleAngle.Value);
         double plane = 90.0 - Math.Min(normal, 180.0 - normal);
-        double crossed = Thickness.Value / Math.Cos(SampleAngle.Value * Math.PI / 180);
-        SampleInfo = string.Create(Inv, $"Campo–muestra {normal:0.0}° (normal), {plane:0.0}° (plano)\nEspesor atravesado {crossed:0.0} µm");
+        double crossed = ThicknessUm / Math.Cos(SampleAngle.Value * Math.PI / 180);
+        var text = string.Create(Inv, $"Campo–muestra {normal:0.0}° (normal), {plane:0.0}° (plano)\nEspesor atravesado {crossed:0.00} µm");
+        if (IsMassSample)
+        {
+            if (Density is not { } rho) text += "\nSin densidad del material: se usa el espesor.";
+            else
+            {
+                double areal = Mass.Value / HolderArea;   // mg/cm²
+                text += string.Create(Inv, $"\n{areal:0.00} mg/cm² (ρ = {rho:0.###} g/cm³) → espesor equivalente {ThicknessUm:0.00} µm");
+                if (ResonantMassFraction() is { } w && SelectedIsotope != null && _isotopeElement.TryGetValue(SelectedIsotope, out var el))
+                    text += string.Create(Inv, $"\n{areal * w:0.00} mg de {el}/cm²");
+            }
+        }
+        SampleInfo = text;
+    }
+
+    // ───── Forma de la muestra: lámina (espesor) o polvo/pastilla (masa) ─────
+    public ParameterItem Mass { get; }
+    public ParameterItem HolderDiameter { get; }
+    public string[] SampleForms { get; } = { "Lámina (espesor)", "Polvo o pastilla (masa)" };
+    [ObservableProperty] private int _sampleFormIndex;
+
+    /// <summary>Con controles físicos, la muestra se puede dar por su masa en lugar de su espesor.</summary>
+    public bool IsMassSample => IsPhysical && SampleFormIndex == 1;
+
+    partial void OnSampleFormIndexChanged(int value)
+    {
+        UpdateSampleControls();
+        ParametersChanged();
+    }
+
+    private void UpdateSampleControls()
+    {
+        Thickness.IsVisible = !IsMassSample;
+        Mass.IsVisible = HolderDiameter.IsVisible = IsMassSample;
+        OnPropertyChanged(nameof(IsMassSample));
+    }
+
+    private double? Density => SelectedMaterial != null && _materialDensity.TryGetValue(SelectedMaterial, out var d) && d > 0 ? d : null;
+    private double HolderArea => Math.PI * Math.Pow(HolderDiameter.Value / 20.0, 2);   // cm²
+
+    /// <summary>
+    /// Espesor de material compacto (µm): el del control o, con la masa, m / (ρ · área). Un polvo
+    /// suelto ocupa más, pero lo que absorbe es la masa por unidad de área, que es la misma.
+    /// </summary>
+    public double ThicknessUm => IsMassSample && Density is { } rho
+        ? Mass.Value / 1000.0 / (rho * HolderArea) * 1e4
+        : Thickness.Value;
+
+    /// <summary>Fracción en masa del elemento resonante en el material (null si faltan datos).</summary>
+    private double? ResonantMassFraction()
+    {
+        if (SelectedMaterial == null || SelectedIsotope == null || !_materialComposition.TryGetValue(SelectedMaterial, out var comp)
+            || !_isotopeElement.TryGetValue(SelectedIsotope, out var element)) return null;
+        double total = 0, resonant = 0;
+        foreach (var (el, n) in comp)
+        {
+            if (!_atomicWeight.TryGetValue(el, out var w)) return null;
+            total += n * w;
+            if (el == element) resonant += n * w;
+        }
+        return total > 0 ? resonant / total : null;
     }
 
     private void LoadLibrary()
@@ -175,14 +248,19 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             Isotopes.Add(kv.Key);
             var i = kv.Value!;
             _isotopeData[kv.Key] = new IsotopeData(Num(i["energy_eV"]), Num(i["mass_u"]),
-                                                   Num(i["spin_ground"]), Num(i["spin_excited"]));
+                                                   Num(i["spin_ground"]), Num(i["spin_excited"]), Num(i["gamma_mm_s"]));
+            _isotopeElement[kv.Key] = i["element"]?.GetValue<string>() ?? "";
         }
         LoadMaterialPhysics(Path.Combine(_engine.DataDirectory, "material_physics.json"));
+        LoadAtomicWeights(Path.Combine(_engine.DataDirectory, "elements.json"));
         foreach (var kv in list["materials"]!.AsObject())
         {
             Materials.Add(kv.Key);
             _materialIsotope[kv.Key] = kv.Value?["isotope"]?.GetValue<string>();
             if (kv.Value?["lamb_moessbauer"] is JsonValue lm && lm.TryGetValue<double>(out var f)) _materialLamb[kv.Key] = f;
+            if (kv.Value?["density_g_cm3"] is JsonValue dn && dn.TryGetValue<double>(out var rho)) _materialDensity[kv.Key] = rho;
+            if (kv.Value?["composition"] is JsonArray comp)
+                _materialComposition[kv.Key] = comp.Select(e => (e![0]!.GetValue<string>(), e[1]!.GetValue<double>())).ToArray();
         }
         _suppress = true;
         SelectedMaterial = Materials.Contains("Fe2O3") ? "Fe2O3" : Materials.FirstOrDefault();
@@ -195,6 +273,30 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, IsotopeData> _isotopeData = new();
     private readonly Dictionary<string, MaterialPhysics> _materialPhysics = new();
     private readonly Dictionary<string, double> _materialLamb = new();
+    private readonly Dictionary<string, double> _materialDensity = new();
+    private readonly Dictionary<string, (string Element, double Count)[]> _materialComposition = new();
+    private readonly Dictionary<string, double> _atomicWeight = new();
+    private readonly Dictionary<string, string> _isotopeElement = new();
+
+    private void LoadAtomicWeights(string path)
+    {
+        if (!File.Exists(path)) return;
+        foreach (var kv in JsonNode.Parse(File.ReadAllText(path))!["data"]!.AsObject())
+            if (kv.Value?["atomic_weight"] is JsonValue w && w.TryGetValue<double>(out var x)) _atomicWeight[kv.Key] = x;
+    }
+
+    /// <summary>Γ₀ = ħ/τ del isótopo elegido y la anchura del absorbente (ensanchamiento × Γ₀).</summary>
+    private void UpdateWidthReadout()
+    {
+        if (Readouts.Count < 3) return;
+        if (SelectedIsotope == null || !_isotopeData.TryGetValue(SelectedIsotope, out var i) || double.IsNaN(i.GammaMmS))
+        {
+            Readouts[1].Value = Readouts[2].Value = "—";
+            return;
+        }
+        Readouts[1].Value = string.Create(Inv, $"{i.GammaMmS:0.0000} mm/s = {i.GammaNeV:0.00} neV");
+        Readouts[2].Value = string.Create(Inv, $"{Broadening.Value * i.GammaMmS:0.0000} mm/s");
+    }
 
     private static double Num(JsonNode? n) => n?.GetValue<double>() ?? double.NaN;
 
@@ -248,6 +350,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         UpdateMaterialInfo();
         LoadPhysicsOfSelection();
+        UpdateWidthReadout();
         ParametersChanged();
     }
 
@@ -297,6 +400,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var p in new[] { Field, Lamb, Theta, Alpha, Beta, Gamma }) p.IsVisible = !IsPhysical;
         OnPropertyChanged(nameof(IsPhysical));
         OnPropertyChanged(nameof(IsNexus));
+        UpdateSampleControls();
         LockY = false;
         ParametersChanged();
     }
@@ -434,6 +538,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             site["isotropic"] = st.Isotropic;
             if (double.IsNaN(st.Lamb)) site.Remove("lamb_moessbauer");   // el del material
             else site["lamb_moessbauer"] = st.Lamb;
+            if (Math.Abs(Physical.WidthRatio.Value - 1) > 1e-9) site["broadening_ratio"] = Physical.WidthRatio.Value;
         }
         if (QsSigma.Value >= 0.001)
             site["distributions"] = new JsonArray(new JsonObject
@@ -443,7 +548,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 ["points"] = 21,
             });
         // Muestra inclinada: el haz la atraviesa en d / cos ψ
-        double thicknessNm = Thickness.Value * 1000 / Math.Cos(SampleAngle.Value * Math.PI / 180);
+        double thicknessNm = ThicknessUm * 1000 / Math.Cos(SampleAngle.Value * Math.PI / 180);
         var velocity = IsPhysical
             ? new JsonObject
             {
@@ -527,7 +632,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private static readonly (string Key, string Name, string Unit, int Decimals)[] FitParameters =
     {
         ("isomer", "IS", "mm/s", 3), ("magnetic_field", "B", "T", 2), ("quadrupole", "QS", "mm/s", 3),
-        ("broadening", "Ensanch.", "Γ", 3),
+        ("broadening", "Ensanch.", "× Γ₀", 3),
     };
     [ObservableProperty] private bool _isFitting;
     [ObservableProperty] private string _fitText = "";
@@ -689,13 +794,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _engineMsAvg = _engineMsAvg == 0 ? r.EngineMs : 0.9 * _engineMsAvg + 0.1 * r.EngineMs;
 
         Readouts[0].Value = r.Request["isotope"]?.ToString() ?? "—";
-        Readouts[1].Value = r.Lines.ToString(Inv);
-        Readouts[2].Value = r.EffectiveThickness.ToString("0.###", Inv);
-        Readouts[3].Value = r.OffResonance.ToString("0.####", Inv);
-        Readouts[4].Value = r.EngineMs.ToString("0.0", Inv) + " ms";
-        Readouts[5].Value = _engineMsAvg.ToString("0.0", Inv) + " ms";
-        Readouts[8].Value = _updateTimes.Count.ToString(Inv);
-        Readouts[9].Value = (_controller?.Skipped ?? 0).ToString(Inv);
+        UpdateWidthReadout();
+        Readouts[3].Value = r.Lines.ToString(Inv);
+        Readouts[4].Value = r.EffectiveThickness.ToString("0.###", Inv);
+        Readouts[5].Value = r.OffResonance.ToString("0.####", Inv);
+        Readouts[6].Value = r.EngineMs.ToString("0.0", Inv) + " ms";
+        Readouts[7].Value = _engineMsAvg.ToString("0.0", Inv) + " ms";
+        Readouts[10].Value = _updateTimes.Count.ToString(Inv);
+        Readouts[11].Value = (_controller?.Skipped ?? 0).ToString(Inv);
         StatusText = $"Espectro #{r.Sequence}: {r.Velocity.Length} puntos en {r.EngineMs:0.0} ms" +
                      (LiveUpdate ? " · actualización en vivo" : "");
         PlotChanged?.Invoke();
@@ -725,8 +831,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
-            Readouts[6].Value = ms.ToString("0.00", Inv) + " ms";
-            if (double.IsFinite(latency)) Readouts[7].Value = latency.ToString("0.0", Inv) + " ms";
+            Readouts[8].Value = ms.ToString("0.00", Inv) + " ms";
+            if (double.IsFinite(latency)) Readouts[9].Value = latency.ToString("0.0", Inv) + " ms";
         });
     }
 

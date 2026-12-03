@@ -61,7 +61,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
     private static readonly (string Key, string Name)[] Linkable =
     {
         ("is", "IS"), ("qs", "QS / 2ε"), ("campo", "Campo B"), ("eta", "η"), ("ens", "Ensanch."),
-        ("sigma", "σ distrib."), ("d1", "δ₁"), ("e1", "ε₁"),
+        ("rens", "Razón ensanch."), ("sigma", "σ distrib."), ("d1", "δ₁"), ("e1", "ε₁"),
     };
 
     /// <summary>Una componente: dónde está en el modelo y su estado en los controles físicos.</summary>
@@ -96,6 +96,27 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
     private bool _loading;
     private bool _changingComponents;
     private string _ratioShape = "";
+    // Errores del último ajuste, por ruta del modelo (para identificar y para guardar el ajuste)
+    private readonly Dictionary<string, double> _errors = new();
+
+    /// <summary>
+    /// «Libertad total»: el editor parte de una propuesta vacía (sin candidato) y todas las
+    /// componentes las pone el usuario.
+    /// </summary>
+    [ObservableProperty] private bool _isFreeMode;
+    public bool HasComponents => _components.Count > 0;
+    public string Title => IsFreeMode ? "Libertad total: componentes propias" : "Editor de componentes";
+    public string RestoreTip => IsFreeMode ? "Quita todas las componentes y vuelve a la propuesta vacía"
+                                           : "Vuelve al candidato refinado (sin las componentes añadidas)";
+    partial void OnIsFreeModeChanged(bool value)
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(RestoreTip));
+    }
+
+    /// <summary>Anchura natural Γ₀ (mm/s) del isótopo del modelo.</summary>
+    private double Gamma0 => _isotope?.GammaMmS is { } g && !double.IsNaN(g) ? g : 0.097;
+    [ObservableProperty] private string _widthText = "";
 
     public EditorViewModel(MossEngine? engine, EditorContext? context, Action<string> status)
     {
@@ -112,10 +133,15 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         Isomer = Param("is", "IS", "mm/s", "0.000", 0.001);
         Quadrupole = Param("qs", "QS", "mm/s", "0.000", 0.001, "Desdoblamiento cuadrupolar");
         Asymmetry = Param("eta", "Asimetría η", "", "0.00", 0.01);
-        Broadening = Param("ens", "Ensanch.", "×Γ₀", "0.00", 0.01, "Anchura de las líneas en múltiplos de la natural");
+        Broadening = Param("ens", "Ensanch.", "× Γ₀", "0.00", 0.01,
+            "Anchura de las líneas del absorbente en múltiplos de la natural Γ₀ = ħ/τ (vida media τ del estado excitado; " +
+            "0.097 mm/s en ⁵⁷Fe). No baja de 1: por debajo de Γ₀ no hay líneas físicas");
+        BroadeningRatio = Param("rens", "Razón ensanch.", "", "0.00", 0.01,
+            "Anchura de las líneas exteriores entre la de las interiores (Γ₁₆/Γ₃₄ del sextete) o, sin campo, de la línea de " +
+            "mayor velocidad entre la de menor (Γ+/Γ− del doblete). 1 = todas iguales; conserva el área de cada línea");
         Sigma = Param("sigma", "σ distrib.", "mm/s", "0.000", 0.001, "Anchura (σ) de la distribución gaussiana");
         Thickness = Param("espesor", "Espesor", "nm", "0", 1, "Espesor de la capa de la fase (nm): lo comparten todas sus componentes");
-        Common = new[] { Isomer, Quadrupole, Asymmetry, Broadening, Sigma, Thickness };
+        Common = new[] { Isomer, Quadrupole, Asymmetry, Broadening, BroadeningRatio, Sigma, Thickness };
 
         Field = Param("campo", "Campo B", "T", "0.00", 0.01, "Campo hiperfino efectivo");
         Theta = Param(null, "Campo θ", "°", "0.0", 0.1, "Ángulo del campo hiperfino con el haz; solo sin «Isotrópico»");
@@ -162,6 +188,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
     public EditorParameter Quadrupole { get; }
     public EditorParameter Asymmetry { get; }
     public EditorParameter Broadening { get; }
+    public EditorParameter BroadeningRatio { get; }
     public EditorParameter Sigma { get; }
     public EditorParameter Thickness { get; }
     public EditorParameter[] Common { get; }
@@ -193,6 +220,18 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
     public bool IsNexusMode => ModeIndex == 0;
     public bool IsPhysicalMode => ModeIndex == 1;
     public bool IsSimpleMode => ModeIndex == 2;
+    // Las secciones de cada modo, solo con alguna componente (una propuesta empieza vacía)
+    public bool ShowNexusSection => IsNexusMode && HasComponents;
+    public bool ShowPhysicalSection => IsPhysicalMode && HasComponents;
+    public bool ShowSimpleSection => IsSimpleMode && HasComponents;
+
+    private void NotifySections()
+    {
+        OnPropertyChanged(nameof(HasComponents));
+        OnPropertyChanged(nameof(ShowNexusSection));
+        OnPropertyChanged(nameof(ShowPhysicalSection));
+        OnPropertyChanged(nameof(ShowSimpleSection));
+    }
 
     public string[] SpinOptions { get; } = { "0", "1/2", "1", "3/2", "2", "5/2", "3", "7/2" };
     public string[] OrderOptions { get; } = { "Ferro/ferri", "Antiferro" };
@@ -240,6 +279,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         {
             var r = await _channel.RunAsync(loadRequest);
             _session = r["session"]!.GetValue<int>();
+            IsFreeMode = false;
             Load(r);
             IsOpen = true;
             return r;
@@ -253,6 +293,52 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         finally { IsBusy = false; }
     }
 
+    /// <summary>
+    /// «Proponer» (libertad total): abre una sesión con los datos calibrados y ninguna componente
+    /// (<c>session_open</c> con <c>layers</c> vacío). El usuario añade las que quiera.
+    /// </summary>
+    public async Task<bool> OpenFree(JsonObject openRequest, double temperature)
+    {
+        if (_channel == null) { StatusText = "El motor no está cargado."; return false; }
+        await CloseSession();
+        IsBusy = true;
+        FitText = "";
+        try
+        {
+            var r = await _channel.RunAsync(openRequest);
+            _session = r["session"]!.GetValue<int>();
+            IsFreeMode = true;
+            _referenceTemperature = temperature;
+            _components.Clear();
+            _phaseLamb.Clear();
+            _errors.Clear();
+            _originalCount = 0;
+            _model = r["model"]!.DeepClone().AsObject();
+            string isotope = _model["isotope"]?.ToString() ?? "Fe57";
+            _isotope = _context.Isotopes.TryGetValue(isotope, out var iso) ? iso : null;
+            _state = r;
+            _initialChi2 = double.NaN;
+            Temperature.Show(_referenceTemperature, 1, 1500);
+            ExternalField.Show(0, 0, 15);
+            ExternalAngle.Show(0, 0, 180);
+            FillComponents(0);
+            ShowState(r);
+            PhaseText = ShapeText = WidthText = "";
+            FitText = "Propuesta vacía: añada componentes en «Añadir componente», muévalas y ajústelas.";
+            StatusText = "";
+            IsOpen = true;
+            PlotChanged?.Invoke();   // la gráfica pasa a la propuesta ahora que el editor está abierto
+            return true;
+        }
+        catch (Exception ex)
+        {
+            StatusText = "No se pudo abrir la propuesta: " + (ex is MossException ? ex.Message : ex.GetBaseException().Message);
+            IsOpen = false;
+            return false;
+        }
+        finally { IsBusy = false; }
+    }
+
     /// <summary>Cierra la sesión (al cargar otro espectro, volver a calibrar o elegir otro candidato).</summary>
     public void Close()
     {
@@ -262,7 +348,10 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         _state = null;
         _model = null;
         _components.Clear();
+        _errors.Clear();
         ComponentItems.Clear();
+        NotifySections();
+        IsFreeMode = false;
         StatusText = FitText = Chi2Text = "";
         PlotChanged?.Invoke();
     }
@@ -310,6 +399,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
             }
         }
         _originalCount = _components.Count;
+        _errors.Clear();
         foreach (var c in _components) EnsureCouplings(c);
         _state = r;
         _initialChi2 = Num(r["chi2_reduced"]);
@@ -343,6 +433,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         ComponentIndex = -1;
         _loading = false;
         ComponentIndex = _components.Count == 0 ? -1 : Math.Clamp(select, 0, _components.Count - 1);
+        NotifySections();
     }
 
     private static string TypeName(string type) => type.Replace("_dist", "") switch
@@ -362,6 +453,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsNexusMode));
         OnPropertyChanged(nameof(IsPhysicalMode));
         OnPropertyChanged(nameof(IsSimpleMode));
+        NotifySections();
         if (_model == null) return;
         if (value == 1)
         {
@@ -405,6 +497,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
             "beta" => N("quadrupole_beta"),
             "eta" => N("quadrupole_asymmetry"),
             "ens" => N("broadening", 1),
+            "rens" => N("broadening_ratio", 1),
             "iso" => site["isotropic"] is JsonValue b && b.TryGetValue<bool>(out var iso) && iso ? 1 : 0,
             "sigma" => Num(Distribution(site)?["fwhm"]) / FwhmPerSigma,
             "espesor" => Num(LayerOf(c)["thickness"]),
@@ -428,6 +521,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
             case "beta": site["quadrupole_beta"] = value; break;
             case "eta": site["quadrupole_asymmetry"] = value; break;
             case "ens": site["broadening"] = value; break;
+            case "rens": site["broadening_ratio"] = value; break;
             case "iso": site["isotropic"] = value > 0.5; break;
             case "sigma": if (Distribution(site) is { } d) d["fwhm"] = value * FwhmPerSigma; break;
             case "espesor": LayerOf(c)["thickness"] = value; break;
@@ -450,6 +544,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         "campo" => c.Path + "/magnetic_field",
         "eta" => c.Path + "/quadrupole_asymmetry",
         "ens" => c.Path + "/broadening",
+        "rens" => c.Path + "/broadening_ratio",
         "sigma" => c.Path + "/distributions/0/fwhm",
         "espesor" => $"/layers/{c.Layer}/thickness",
         "d1" => c.Path + "/distributions/0/couplings/isomer",
@@ -461,7 +556,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
     private (int Index, string Key)? FromPath(string path)
     {
         for (int i = 0; i < _components.Count; i++)
-            foreach (var key in new[] { "is", "qs", "campo", "eta", "ens", "sigma", "d1", "e1", "espesor" })
+            foreach (var key in new[] { "is", "qs", "campo", "eta", "ens", "rens", "sigma", "d1", "e1", "espesor" })
                 if (PathOf(_components[i], key) == path) return (i, key);
         return null;
     }
@@ -469,7 +564,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
     /// <summary>Si una componente del tipo dado tiene el parámetro (como <c>editor.admite</c>).</summary>
     private static bool Admits(string type, string key) => key switch
     {
-        "qs" => !type.StartsWith("singlet"),
+        "qs" or "rens" => !type.StartsWith("singlet"),
         "campo" => type.StartsWith("sextet"),
         "sigma" or "d1" => type.EndsWith("_dist"),
         "e1" => type == "sextet_dist",
@@ -584,7 +679,8 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         Isomer.Changed += x => Change(c => { if (IsPhysicalMode) c.Is0 = x; else Set(c, "is", x); });
         Quadrupole.Changed += x => Change(c => Set(c, "qs", x));
         Asymmetry.Changed += x => Change(c => Set(c, "eta", Math.Clamp(x, 0, 1)));
-        Broadening.Changed += x => Change(c => Set(c, "ens", Math.Max(0.5, x)));
+        Broadening.Changed += x => Change(c => Set(c, "ens", Math.Max(1.0, x)));
+        BroadeningRatio.Changed += x => Change(c => Set(c, "rens", Math.Clamp(x, 0.2, 5)));
         Sigma.Changed += x => Change(c => Set(c, "sigma", Math.Max(0, x)));
         Thickness.Changed += x => Change(c => Set(c, "espesor", Math.Max(0.1, x)));
         Action<double> field = x => Change(c =>
@@ -889,6 +985,11 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         if (IsPhysicalMode) foreach (var c in _components) c.Is0 = Get(c, "is") - DopplerShift(c);
         var fit = r["fit"]!;
         var parts = new List<string>();
+        _errors.Clear();
+        foreach (var p in fit["parameters"]?.AsArray() ?? new JsonArray())
+            if (p?["path"]?.ToString() is { } ep && Num(p["error"]) is var ev && !double.IsNaN(ev)) _errors[ep] = ev;
+        foreach (var c in fit["constrained"]?.AsArray() ?? new JsonArray())
+            if (c?["path"]?.ToString() is { } cp && Num(c["error"]) is var cv && !double.IsNaN(cv)) _errors[cp] = cv;
         foreach (var p in fit["parameters"]?.AsArray() ?? new JsonArray())
         {
             string path = p!["path"]?.ToString() ?? "";
@@ -913,6 +1014,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         if (r == null) return;
         // Vuelve el modelo del refinamiento: sin las componentes añadidas, con las casillas «libre»
         _components.RemoveRange(_originalCount, _components.Count - _originalCount);
+        _errors.Clear();
         TakeModel(r);
         if (IsPhysicalMode)
         {
@@ -921,7 +1023,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
             ExternalAngle.Show(0, 0, 180);
             foreach (var c in _components) Derive(c);
         }
-        FitText = "Restaurado el candidato refinado (escala y fondo incluidos).";
+        FitText = IsFreeMode ? "Propuesta vacía de nuevo." : "Restaurado el candidato refinado (escala y fondo incluidos).";
         FillComponents(select);
         ShowState(r);
     }
@@ -967,11 +1069,13 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
             : LayerMaterialName(0) ?? "Fe2O3";
         var thicknesses = _components.Select(c => Get(c, "espesor")).OrderBy(x => x).ToList();
         var widths = _components.Select(c => Get(c, "ens")).OrderBy(x => x).ToList();
-        double thickness = thicknesses.Count > 0 ? AddedThickness * thicknesses[thicknesses.Count / 2] : 100;
+        // En una propuesta propia, el espesor de las demás (o 5 µm, tₐ ≈ 1 en Fe₂O₃ natural)
+        double thickness = thicknesses.Count > 0 ? (IsFreeMode ? 1.0 : AddedThickness) * thicknesses[thicknesses.Count / 2]
+                         : IsFreeMode ? 5000 : 100;
         var site = new JsonObject
         {
             ["weight"] = 1.0, ["isomer"] = isomer, ["quadrupole"] = qs, ["magnetic_field"] = field,
-            ["isotropic"] = true, ["broadening"] = widths.Count > 0 ? widths[widths.Count / 2] : 1.0,
+            ["isotropic"] = true, ["broadening"] = widths.Count > 0 ? widths[widths.Count / 2] : IsFreeMode ? 1.5 : 1.0,
         };
         if (_context.MaterialLamb.TryGetValue(material, out var f)) site["lamb_moessbauer"] = f;
         if (type.EndsWith("_dist"))
@@ -996,16 +1100,42 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         int number = _components.Count - _originalCount + 1;
         var c = new Component
         {
-            Layer = layerIndex, Site = 0, Type = type, Phase = $"añadida ({number})", MossMaterial = "-", Added = true,
+            Layer = layerIndex, Site = 0, Type = type, Phase = IsFreeMode ? $"propia ({number})" : $"añadida ({number})",
+            MossMaterial = "-", Added = true,
         };
         _components.Add(c);
         if (f > 0) _phaseLamb[layerIndex] = f;
         TakeModel(r);
+        bool rescaled = IsFreeMode && _components.Count == 1 && ScaleToData(c, r);
         if (IsPhysicalMode) { Derive(c); ApplyPhysics(c); }
         FitText = "";
         FillComponents(_components.Count - 1);
         ShowState(r);
-        if (IsPhysicalMode) Submit();
+        if (IsPhysicalMode || rescaled) Submit();
+    }
+
+    /// <summary>
+    /// La primera componente de una propuesta: su espesor se escala para que la absorción más honda
+    /// del modelo sea la de los datos (aproximación de absorbente fino, profundidad ∝ espesor), así
+    /// que no aparece ni diez veces más honda ni invisible. True si lo cambió.
+    /// </summary>
+    private bool ScaleToData(Component c, JsonNode state)
+    {
+        if (state["spectrum"] is not JsonObject sp || sp["data"] is not JsonArray d) return false;
+        var data = Arr(d);
+        var model = Arr(sp["intensity"]);
+        if (data.Length < 5 || model.Length == 0) return false;
+        // Media de cinco puntos: el mínimo de los datos sin que lo decida un solo punto con ruido
+        double minData = double.PositiveInfinity;
+        for (int i = 2; i + 2 < data.Length; i++) minData = Math.Min(minData, (data[i - 2] + data[i - 1] + data[i] + data[i + 1] + data[i + 2]) / 5);
+        var sorted = data.OrderBy(x => x).ToArray();
+        double top = sorted[(int)(0.9 * (sorted.Length - 1))];
+        double observed = 1 - minData / top, calculated = 1 - model.Min();
+        if (!(observed > 0) || !(calculated > 0)) return false;
+        double factor = Math.Clamp(observed / calculated, 0.01, 20);
+        if (Math.Abs(factor - 1) < 0.05) return false;
+        Set(c, "espesor", Get(c, "espesor") * factor);
+        return true;
     }
 
     private string? LayerMaterialName(int layer) =>
@@ -1023,6 +1153,7 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         _changingComponents = false;
         if (r == null) return;
         _components.RemoveAt(index);
+        _errors.Clear();   // las rutas de las fases posteriores cambian
         foreach (var k in _components) if (k.Layer > layer) k.Layer--;
         var lambs = _phaseLamb.Where(kv => kv.Key != layer).ToDictionary(kv => kv.Key > layer ? kv.Key - 1 : kv.Key, kv => kv.Value);
         _phaseLamb.Clear();
@@ -1054,7 +1185,9 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         Quadrupole.Show(qs, qs - 2, qs + 2);
         Asymmetry.Show(Get(c, "eta"), 0, 1);
         double ens = Get(c, "ens");
-        Broadening.Show(ens, 0.5, Math.Max(10, 3 * ens));
+        Broadening.Show(ens, 1.0, Math.Max(10, 3 * ens));
+        BroadeningRatio.Show(Get(c, "rens"), 0.2, 5);
+        BroadeningRatio.IsVisible = Admits(c.Type, "rens") || Shape(c) != "singlet";
         double sigma = c.Type.EndsWith("_dist") ? Get(c, "sigma") : 0;
         Sigma.Unit = fieldDist ? "T" : "mm/s";
         Sigma.Show(sigma, 0, Math.Max(fieldDist ? 5 : 0.5, 3 * sigma));
@@ -1109,6 +1242,11 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
         _loading = true;
         double field = Get(c, "campo");
         Quadrupole.Label = field > 0.05 ? "QS / 2ε" : "QS";
+        double ens = Get(c, "ens"), rens = Get(c, "rens");
+        WidthText = string.Create(Inv, $"Γ absorbente = {ens:0.00} Γ₀ = {ens * Gamma0:0.000} mm/s") +
+                    (Math.Abs(rens - 1) > 1e-6 && Shape(c) != "singlet"
+                        ? string.Create(Inv, $" → {ens * rens * Gamma0:0.000} mm/s en {(field > 0.05 ? "las exteriores" : "la de mayor velocidad")}") : "") +
+                    string.Create(Inv, $" (Γ₀ = ħ/τ = {Gamma0:0.0000} mm/s; la fuente añade otra Γ₀)");
         Quadrupole.Help = field > 0.05 ? "Con campo y el gradiente paralelo a él, el parámetro es 2ε" : "Desdoblamiento cuadrupolar";
         string shape = Shape(c);
         ShapeText = shape == c.Base ? "" : $"Ahora es un {TypeName(shape)} (en el ajuste, {TypeName(c.Base)})";
@@ -1191,6 +1329,149 @@ public sealed partial class EditorViewModel : ObservableObject, IDisposable
                                     Thickness: selected ? 2.4 : 1.2, Dashed: !selected && ComponentIndex >= 0));
         }
         return list.ToArray();
+    }
+
+    // ───── Residuos ─────
+
+    /// <summary>
+    /// Residuos normalizados (N − modelo)/σ de la sesión, punto a punto: se recalculan con cada
+    /// cambio de un control, así que siguen al ajuste en tiempo real. Null si no hay datos.
+    /// </summary>
+    public (double[] V, double[] R, double Chi2Reduced)? Residuals()
+    {
+        if (_state?["spectrum"] is not JsonObject sp || sp["residuals"] is not JsonArray res) return null;
+        var v = Arr(sp["velocity"]);
+        var r = Arr(res);
+        return v.Length == r.Length ? (v, r, Num(_state["chi2_reduced"])) : null;
+    }
+
+    // ───── Identificar y guardar ─────
+
+    /// <summary>Área de cada componente (absorción integrada en velocidad, curva sola normalizada a 1).</summary>
+    private double[] ComponentAreas()
+    {
+        var areas = new double[_components.Count];
+        if (_state?["spectrum"] is not JsonObject sp || sp["sites"] is not JsonArray sites) return areas;
+        var v = Arr(sp["velocity"]);
+        for (int i = 0; i < _components.Count; i++)
+        {
+            var c = _components[i];
+            if (c.Layer >= sites.Count || sites[c.Layer] is not JsonArray layer || c.Site >= layer.Count) continue;
+            var y = Arr(layer[c.Site]);
+            double a = 0;
+            for (int k = 1; k < Math.Min(v.Length, y.Length); k++)
+                a += 0.5 * Math.Abs(v[k] - v[k - 1]) * ((1 - y[k]) + (1 - y[k - 1]));
+            areas[i] = Math.Max(a, 0);
+        }
+        return areas;
+    }
+
+    private JsonObject ValueError(Component c, string key)
+    {
+        double value = Get(c, key);
+        if (key == "qs" && Shape(c) == "doublet") value = Math.Abs(value);
+        var o = new JsonObject { ["value"] = value };
+        if (_errors.TryGetValue(PathOf(c, key), out var e))
+            o["error"] = key == "sigma" ? e / FwhmPerSigma : e;
+        return o;
+    }
+
+    /// <summary>
+    /// Las componentes como las espera la orden <c>identify</c> (docs/protocolo.md): tipo según los
+    /// valores actuales, IS, QS (2ε en un sextete con el gradiente a lo largo del campo), campo,
+    /// σ de la distribución, con los errores del último ajuste si los hay, y la fracción de área.
+    /// </summary>
+    public JsonArray IdentifyComponents()
+    {
+        var list = new JsonArray();
+        var areas = ComponentAreas();
+        double total = areas.Sum();
+        for (int i = 0; i < _components.Count; i++)
+        {
+            var c = _components[i];
+            string shape = Shape(c);
+            bool dist = c.Type.EndsWith("_dist") && Get(c, "sigma") > 1e-6 && shape != "singlet";
+            var o = new JsonObject
+            {
+                ["type"] = shape + (dist ? "_dist" : ""),
+                ["isomer"] = ValueError(c, "is"),
+                ["fraction"] = total > 0 ? areas[i] / total : 1.0 / _components.Count,
+            };
+            if (shape != "singlet") o["quadrupole"] = ValueError(c, "qs");
+            if (shape == "sextet") o["magnetic_field"] = ValueError(c, "campo");
+            if (dist) o[shape == "sextet" ? "sigma_field" : "sigma_quadrupole"] = ValueError(c, "sigma");
+            o["width"] = (Get(c, "ens") + 1) * Gamma0;   // absorbente + fuente, como las lorentzianas del análisis
+            list.Add(o);
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// El ajuste como texto: las componentes con sus parámetros (y errores del último ajuste), las
+    /// restricciones, la línea base y χ², y las columnas velocidad, datos, modelo, residuos y cada
+    /// componente sola. Null si no hay nada abierto.
+    /// </summary>
+    public string? ExportText(string source)
+    {
+        if (_state?["spectrum"] is not JsonObject sp || _model == null) return null;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"# Moss — {(IsFreeMode ? "ajuste propio (libertad total)" : "editor de componentes")}: {source}");
+        sb.AppendLine(string.Create(Inv, $"# χ² {Num(_state["chi2"]):0.###} · g.l. {Num(_state["dof"]):0} · χ² reducido {Num(_state["chi2_reduced"]):0.0000}"));
+        var b = _state["baseline"];
+        sb.AppendLine(string.Create(Inv, $"# Línea base: {Num(b?["counts"]):0.#} cuentas, pendiente {Num(b?["slope"]):0.######}, curvatura {Num(b?["curvature"]):0.######}") +
+                      (Num(b?["background"]) is var bg && !double.IsNaN(bg) ? string.Create(Inv, $", fondo {bg:0.####}") : ""));
+        sb.AppendLine(string.Create(Inv, $"# Γ₀ = ħ/τ = {Gamma0:0.00000} mm/s; ensanchamiento en múltiplos de Γ₀; la fuente es una lorentziana de Γ₀"));
+        var areas = ComponentAreas();
+        double total = areas.Sum();
+        string Ve(Component c, string key, int decimals)
+        {
+            double v = Get(c, key);
+            string f = "F" + decimals;
+            return _errors.TryGetValue(PathOf(c, key), out var e)
+                ? $"{v.ToString(f, Inv)} ± {(key == "sigma" ? e / FwhmPerSigma : e).ToString(f, Inv)}" : v.ToString(f, Inv);
+        }
+        for (int i = 0; i < _components.Count; i++)
+        {
+            var c = _components[i];
+            string shape = Shape(c);
+            var parts = new List<string> { $"IS {Ve(c, "is", 4)} mm/s" };
+            if (shape != "singlet") parts.Add($"{(shape == "sextet" ? "QS/2ε" : "QS")} {Ve(c, "qs", 4)} mm/s");
+            if (shape == "sextet") parts.Add($"B {Ve(c, "campo", 3)} T");
+            if (Get(c, "eta") > 0) parts.Add($"η {Ve(c, "eta", 3)}");
+            parts.Add($"ensanch. {Ve(c, "ens", 3)} Γ₀");
+            if (Math.Abs(Get(c, "rens") - 1) > 1e-9) parts.Add($"razón ensanch. {Ve(c, "rens", 3)}");
+            if (c.Type.EndsWith("_dist")) parts.Add($"σ {Ve(c, "sigma", 4)} {(c.Type == "sextet_dist" ? "T" : "mm/s")}");
+            if (c.Type.EndsWith("_dist")) parts.Add($"δ₁ {Ve(c, "d1", 4)}");
+            if (c.Type == "sextet_dist") parts.Add($"ε₁ {Ve(c, "e1", 4)}");
+            parts.Add($"espesor {Ve(c, "espesor", 1)} nm");
+            parts.Add(string.Create(Inv, $"f {Get(c, "f"):0.000}"));
+            parts.Add(Get(c, "iso") > 0.5 ? "polvo" : string.Create(Inv, $"θ {Get(c, "theta"):0.0}°, β {Get(c, "beta"):0.0}°"));
+            parts.Add(string.Create(Inv, $"área {(total > 0 ? 100 * areas[i] / total : 0):0.0} %"));
+            sb.AppendLine($"# {i + 1} · {TypeName(shape)}{(c.Type.EndsWith("_dist") ? " (distribución)" : "")} — {c.Phase}: {string.Join(" · ", parts)}");
+        }
+        foreach (var r in Constraints()) sb.AppendLine("# Restricción: " + Describe(r));
+        sb.AppendLine("# Modelo del motor (JSON): " + _model.ToJsonString());
+
+        var v = Arr(sp["velocity"]);
+        var data = Arr(sp["data"]);
+        double beta = Num(b?["background"]);
+        if (double.IsNaN(beta)) beta = 0;
+        var model = Arr(sp["intensity"]).Select(x => (1 - beta) * x + beta).ToArray();
+        var res = Arr(sp["residuals"]);
+        var curves = new List<double[]>();
+        var siteCurves = sp["sites"]?.AsArray();
+        foreach (var c in _components)
+            curves.Add(siteCurves != null && c.Layer < siteCurves.Count && siteCurves[c.Layer] is JsonArray l && c.Site < l.Count
+                ? Arr(l[c.Site]).Select(x => (1 - beta) * x + beta).ToArray() : new double[v.Length]);
+        sb.AppendLine("# Velocidad (mm/s), Datos, Modelo, Residuo (N − modelo)/σ" +
+                      string.Concat(_components.Select((c, i) => $", Componente {i + 1}")) + "  (datos y curvas normalizados a la línea base)");
+        for (int k = 0; k < v.Length; k++)
+        {
+            sb.Append(string.Create(Inv, $"{v[k]:F6} {(k < data.Length ? data[k] : double.NaN):F6} {model[k]:F6} {(k < res.Length ? res[k] : double.NaN):F4}"));
+            foreach (var cv in curves) sb.Append(string.Create(Inv, $" {(k < cv.Length ? cv[k] : double.NaN):F6}"));
+            sb.AppendLine();
+        }
+        return sb.ToString();
     }
 
     // ───── Utilidades ─────

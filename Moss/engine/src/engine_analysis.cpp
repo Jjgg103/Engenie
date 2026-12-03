@@ -4,6 +4,7 @@
 //   refine    ajustar una hipótesis con el modelo completo (capas, saturación, f): el refinar con
 //             Nexus del original, ahora con el motor propio
 //   compare   refinar los candidatos más probables y ordenarlos por BIC
+//   identify  comparar con las huellas unas componentes dadas (las de un ajuste propio del usuario)
 // "session_load" (engine_session.cpp) abre una sesión del editor con el resultado de refine.
 #include "moss/analysis.hpp"
 #include "moss/analysis_math.hpp"
@@ -444,7 +445,7 @@ Json Engine::refine(const AnalysisRun& run, size_t modelIndex, size_t hypIndex) 
             // Límites alrededor del punto de partida: el ajuste refina, no busca otra solución
             const std::string base = "/layers/" + std::to_string(j) + "/sites/" + std::to_string(q) + "/";
             addParam(base + "isomer", c[IS] - 0.5, c[IS] + 0.5);
-            addParam(base + "broadening", 0.5, std::max(3 * broadening, 5.0));
+            addParam(base + "broadening", 1.0, std::max(3 * broadening, 5.0));
             if (b != Type::Singlet) addParam(base + "quadrupole", sign * c[QS] - 1.0, sign * c[QS] + 1.0);
             if (b == Type::Sextet) addParam(base + "magnetic_field", 0.7 * c[Field], 1.3 * c[Field]);
         }
@@ -657,6 +658,89 @@ Json Engine::commandCompare(const Json& req) const {
     Json out = Json::object();
     out["candidates"] = list;
     out["failures"] = failures;
+    return out;
+}
+
+Json Engine::commandIdentify(const Json& req) const {
+    // Las componentes las da el usuario (su propio ajuste, «Libertad total» en la interfaz): se
+    // construye con ellas una descomposición y se verifica como la de "analyze"
+    const std::string isoName = req.string("isotope", "Fe57");
+    const Isotope& iso = isotopes_.get(isoName);
+    const Pattern pattern = Pattern::fromIsotope(iso);
+    const Options options = Options::fromJson(req.find("options") ? req["options"] : Json::object());
+    const std::vector<Fingerprint> library = fingerprints(req);
+    const Json& list = req["components"];
+    if (list.size() == 0) throw std::runtime_error("identify: no hay componentes");
+
+    // Incertidumbre mínima de un parámetro que no se ajustó (de ahí no se sabe cuánto vale)
+    auto minimum = [&](Param p) {
+        switch (p) {
+            case IS: return 0.02;
+            case QS: return 0.03;
+            case Field: return 0.3;
+            case SigmaQS: return 0.02;
+            case SigmaField: return 0.3;
+            default: return 0.0;
+        }
+    };
+    auto read = [](const Json& c, const char* key, double fallback, double& error) {
+        error = 0.0;
+        const Json* v = c.find(key);
+        if (!v || v->isNull()) return fallback;
+        if (v->isNumber()) return v->asNumber();
+        if (const Json* e = v->find("error"); e && e->isNumber()) error = e->asNumber();
+        return (*v)["value"].asNumber();
+    };
+
+    Model m;
+    m.x = {1.0, 0.0};
+    m.sigma = {0.0, 0.0};
+    std::vector<double> area, sigmaArea;
+    for (const auto& c : list.asArray()) {
+        const Type t = typeFromName(c["type"].asString());
+        m.types.push_back(t);
+        for (Param p : parameters(t)) {
+            double err = 0.0, val = 0.0;
+            switch (p) {
+                case IS: val = read(c, "isomer", 0.0, err); break;
+                case QS: val = read(c, "quadrupole", 0.0, err); break;
+                case Field: val = read(c, "magnetic_field", 0.0, err); break;
+                case SigmaQS: val = read(c, "sigma_quadrupole", 0.0, err); break;
+                case SigmaField: val = read(c, "sigma_field", 0.0, err); break;
+                case Width: val = read(c, "width", pattern.initialWidth(), err); break;
+                case Depth: val = 0.05; break;
+                case Ratio: val = 1.0; break;
+                case Ratio23: val = 2.0; break;
+                default: break;
+            }
+            if (p == QS && baseType(t) == Type::Doublet) val = std::fabs(val);
+            m.x.push_back(val);
+            m.sigma.push_back(std::max(err, minimum(p)));
+        }
+        double err = 0.0;
+        area.push_back(std::max(read(c, "fraction", 1.0, err), 0.0));
+        sigmaArea.push_back(err);
+    }
+    const double total = std::accumulate(area.begin(), area.end(), 0.0);
+    for (size_t i = 0; i < area.size(); ++i) {
+        m.fractions.push_back(total > 0 ? area[i] / total : 1.0 / double(area.size()));
+        // Sin error de las áreas, el 10 % (como la variación entre muestras de la razón de sitios)
+        m.sigmaFractions.push_back(total > 0 && sigmaArea[i] > 0 ? sigmaArea[i] / total : 0.1 * m.fractions.back() + 0.01);
+    }
+    verify(m, library, pattern, options);
+
+    Json out = Json::object();
+    out["verdict"] = m.verdict;
+    out["confidence"] = m.confidence;
+    out["isotope"] = pattern.name;
+    out["materials"] = m.materialsUsed;
+    out["discarded_formula"] = m.discarded;
+    Json fr = Json::array();
+    for (size_t i = 0; i < m.fractions.size(); ++i) fr.push_back(valueError(m.fractions[i], m.sigmaFractions[i]));
+    out["fractions"] = fr;
+    Json hs = Json::array();
+    for (const auto& h : m.hypotheses) hs.push_back(hypothesisJson(h));
+    out["hypotheses"] = hs;
     return out;
 }
 

@@ -19,7 +19,7 @@ bool isIndex(const std::string& s) {
 bool siteDefault(const std::vector<std::string>& path, double& value) {
     if (path.size() < 3 || !isIndex(path[path.size() - 2]) || path[path.size() - 3] != "sites") return false;
     const std::string& key = path.back();
-    if (key == "weight" || key == "broadening") { value = 1.0; return true; }
+    if (key == "weight" || key == "broadening" || key == "broadening_ratio") { value = 1.0; return true; }
     if (HyperfineParameters::indexOf(key) >= 0) { value = 0.0; return true; }
     return false;
 }

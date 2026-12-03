@@ -27,13 +27,15 @@
 \newcommand{\iso}[2]{$^{#1}$#2}
 \newcommand{\ee}{\mathrm{e}}
 \newcommand{\Tr}{\operatorname{Tr}}
+\newcommand{\boton}[1]{«\textsf{#1}»}
 
 \title{\textbf{Moss}\\[4pt]
   \large Informe técnico: motor de espectroscopía Mössbauer en C++.\\
-  Modelo directo, ajuste, editor de componentes, análisis de espectros experimentales y API C}
+  Modelo directo, ajuste, editor de componentes, análisis de espectros experimentales, API C
+  e interfaz en C\#}
 \author{Juan José García Gil\thanks{Desarrollado con la ayuda de Claude (Anthropic), un asistente
   de inteligencia artificial, a través de Claude Code.}}
-\date{26 de noviembre de 2026}
+\date{26 de noviembre de 2026; revisado el 3 de diciembre de 2026}
 
 \begin{document}
 \maketitle
@@ -48,13 +50,16 @@ la librería Nexus, para servir a una nueva interfaz en C\#. Implementa con fís
 \item el editor de componentes, con los acoplamientos $\delta_1$ y $\varepsilon_1$ y una sesión con
   estado;
 \item el análisis de espectros experimentales: calibración, descomposición, verificación con las
-  huellas de los materiales y refinamiento.
+  huellas de los materiales y refinamiento, e identificación de componentes propuestas por el
+  usuario.
 \end{itemize}
 Todo se expone por JSON, con el ejecutable \texttt{moss\_cli} o con la biblioteca compartida
 \texttt{libmossengine}, que lleva un binding de C\#. El informe recoge las decisiones, la física,
-el proceso y la validación: 136 comprobaciones automáticas. Entre ellas, 29 espectros de Nexus 2.0,
+el proceso y la validación: 142 comprobaciones automáticas (145 con los espectros reales). Entre ellas, 29 espectros de Nexus 2.0,
 que coinciden en menos de $2\cdot10^{-5}$, y 22 análisis del Interactive\_Moss original, que
-coinciden en menos de $0{,}01\sigma$.
+coinciden en menos de $0{,}01\sigma$. La interfaz en C\# (Avalonia) usa el motor en el mismo
+proceso. La \emph{Guía técnica} (\archivo{guia\_tecnica.pdf}) explica cada parámetro de la interfaz,
+sus unidades y su rango.
 \end{abstract}
 
 \tableofcontents
@@ -160,7 +165,17 @@ F(x) = \frac{\sigma_0 n d}{2}\sum_{\text{sitios}} \hat w_s f_s \sum_{\text{líne
 con $\sigma_0 = (2\pi/k^2)(2I_e+1)/[(2I_g+1)(1+\alpha)]$, $n$ la densidad de núcleos resonantes,
 $d$ el espesor, $\hat w_s$ los pesos normalizados de los sitios, $f_s$ el factor de
 Lamb–Mössbauer, $b$ el ensanchamiento (que conserva el área) y $\beta$ el término de interferencia
-de las transiciones E1. El campo transmitido es $T = \prod_{\text{capas}}\exp(-F)$, con la
+de las transiciones E1. $\Gamma$ es la anchura natural $\Gamma_0=\hbar/\tau$, pasada a velocidad
+con $c/E_\gamma$ y calculada con $\hbar$ CODATA (\iso{57}{Fe}: 4,66\,neV $=0{,}0970$\,mm/s); no se
+usan unidades naturales. Como ninguna línea puede ser más estrecha que $\Gamma_0$, $b\ge1$.
+
+\textbf{Razón de ensanchamientos.} Desde la versión de la interfaz, cada línea $k$ lleva un factor
+$w_k = 1+(r-1)(e_k-e_\text{min})/(e_\text{max}-e_\text{min})$ en su anchura ($b\,w_k\Gamma$), con
+$r$ = \texttt{broadening\_ratio} (1 por defecto). Con campo, $e_k=|x_k-\delta|$: las líneas
+interiores tienen $b\Gamma$ y las exteriores $r\,b\Gamma$ (lo que produce una distribución de campo
+pequeña). Sin campo, $e_k = x_k-\delta$ con signo: la línea de menor velocidad tiene $b\Gamma$ y la
+de mayor, $r\,b\Gamma$ (la asimetría de anchuras de un doblete). Cada línea conserva su área
+(\texttt{HyperfineParameters::widthFactors}). El campo transmitido es $T = \prod_{\text{capas}}\exp(-F)$, con la
 exponencial $2\times2$ exacta, y la intensidad de un haz no polarizado es
 \begin{equation}
 I_{\text{muestra}}(x) = \tfrac12\Tr(T T^\dagger)\;\ee^{-\mu d}.
@@ -235,8 +250,8 @@ por caso con Nexus para fijar las convenciones que su documentación no deja cla
 
 \section{Validación}
 
-\archivo{engine/tests/validation.cpp} hace 136 comprobaciones (139 con los espectros reales). Las
-51 del modelo directo son:
+\archivo{engine/tests/validation.cpp} hace 142 comprobaciones (145 con los espectros reales, con
+\texttt{MOSS\_SPECTRA} apuntando a su carpeta). Las 51 del modelo directo son:
 \begin{itemize}
 \item piezas numéricas: Clebsch–Gordan, ortogonalidad, Jacobi frente a $VDV^\dagger$,
   exponencial $2\times2$ frente a Taylor y JSON;
@@ -280,6 +295,12 @@ Además, las cuatro formas de onda coinciden con el \archivo{moss\_engine.py} ac
 $4\cdot10^{-6}$, que es el redondeo a 6 decimales de su archivo de salida. En el modo lineal la
 diferencia es de $1{,}8\cdot10^{-4}$, y es el error de discretización de Nexus con 512 canales.
 
+Las seis comprobaciones añadidas con la interfaz son: la razón de ensanchamientos conserva el área
+(integrada en $\pm200$\,mm/s, para incluir las alas lorentzianas), con $r=7$ las líneas 1 y 6 de
+un sextete fino miden $7\Gamma_0$ y las 3 y 4 no cambian, un doblete con $r=1{,}5$ tiene la línea
+alta $1{,}5$ veces más ancha, \texttt{identify} reconoce $\alpha$-Fe + hematita con sus fracciones y
+rechaza un doblete que no existe en la biblioteca.
+
 
 \section{Ajuste}
 
@@ -307,6 +328,11 @@ El ajuste se para por cuatro criterios:
   avanzaba a pasos minúsculos durante cientos de iteraciones;
 \item el máximo de iteraciones.
 \end{itemize}
+Los límites por defecto son los físicos. El del ensanchamiento es $b\ge1$ (antes 0,5): por debajo
+de $\Gamma_0$ no hay líneas físicas. Con él, el refinamiento del $\alpha$-Fe de referencia da
+$\chi^2_\nu=0{,}883$ en lugar del 0,869 de \archivo{refinar.py}, que admitía $0{,}5\Gamma_0$; la
+validación acepta ahora un $\chi^2_\nu$ de Moss igual o algo mayor. La razón de ensanchamientos se
+ajusta entre 0,2 y 5.
 La covarianza es la pseudoinversa de $J^{\mathsf T}J$ en la base de correlaciones, y avisa de los
 parámetros redundantes. Los errores se escalan por defecto por $\sqrt{\chi^2_\nu}$.
 
@@ -332,6 +358,9 @@ Es el Mod Simple de Interactive\_Moss. Tiene tres piezas:
   cambia. Al quitar un componente, sus reglas desaparecen y las de los posteriores se renumeran.
   Mover un control cuesta unos 30\,ms con las curvas de cada componente.
 \end{itemize}
+Una sesión puede abrirse sin capas (\texttt{layers: []}) y quedarse sin ellas al quitar la última:
+una muestra vacía transmite 1. Es el punto de partida de «Libertad total», donde el usuario añade
+sus propias componentes.
 
 \section{Análisis de espectros experimentales}
 
@@ -347,6 +376,12 @@ de transición $1/2\to3/2$. Tiene cuatro órdenes:
   Kuz'min).
 \item \texttt{refine}: ajusta un candidato con el modelo completo.
 \item \texttt{compare}: refina varios candidatos y los ordena por BIC.
+\item \texttt{identify}: el camino inverso. Recibe componentes propuestas por el usuario (tipo, IS,
+  QS, $B$, $\sigma$, anchura y fracción, con o sin errores), construye con ellas el mismo modelo que
+  da la descomposición y lo pasa por la misma verificación con las huellas. Sin errores, o con
+  errores menores, usa los mínimos de la descomposición (0,02\,mm/s en IS, 0,03 en QS, 0,3\,T en
+  $B$); las fracciones llevan un 10\,\% + 0,01. El QS de un doblete se toma en valor absoluto,
+  porque en polvo su signo no se ve.
 \end{itemize}
 \texttt{session\_load} abre el editor con un candidato refinado.
 
@@ -409,17 +444,40 @@ FFT redujo el caso de \iso{161}{Dy} con unas 87\,000 velocidades de 32\,s a 0,1\
 \item \texttt{version} y \texttt{list};
 \item \texttt{spectrum} (con \texttt{constraints}, \texttt{per\_layer} y \texttt{per\_site});
 \item \texttt{fit};
-\item \texttt{prepare}, \texttt{analyze}, \texttt{refine} y \texttt{compare};
+\item \texttt{prepare}, \texttt{analyze}, \texttt{refine}, \texttt{compare} e \texttt{identify};
 \item \texttt{session\_open}, \texttt{\_load}, \texttt{\_state}, \texttt{\_set},
   \texttt{\_constrain}, \texttt{\_fit}, \texttt{\_add}, \texttt{\_remove},
   \texttt{\_restore} y \texttt{\_close}.
 \end{itemize}
 
+\section{Interfaz en C\#}
+
+\archivo{sim/Moss.App} es la interfaz (Avalonia 11.3, net8.0), en una sola ventana con tres
+pestañas. Usa el motor con \archivo{Moss.Interop} y no reimplementa su física; solo los controles
+físicos (Debye, Brillouin, razones de áreas) viven en la interfaz, como en el original.
+\begin{itemize}
+\item \textbf{Simulación}: espectro en vivo con controles de Nexus o físicos. En modo físico la
+  muestra puede darse por su espesor (lámina) o por su masa en un portamuestras de diámetro $D$
+  (polvo o pastilla): espesor equivalente $m/(\rho\pi D^2/4)$. Incluye la razón de ensanchamientos,
+  los efectos experimentales de la ventana «Interactive» y un ajuste.
+\item \textbf{Verificación}: calibrar y descomponer, refinar, comparar y el editor de componentes.
+  «Libertad total» abre el editor sin componentes sobre el espectro calibrado (\boton{Proponer}),
+  identifica las componentes del usuario (\boton{Identificar}, orden \texttt{identify}) y guarda el
+  ajuste en texto (\boton{Guardar ajuste}). Una gráfica de residuos $(N-\text{ajuste})/\sigma$ con
+  bandas de $\pm2\sigma$, $\chi^2_\nu$ y el porcentaje dentro sigue en tiempo real al editor, a la
+  propuesta, al refinamiento o a la descomposición.
+\item \textbf{Solapamiento}: fases de la simulación combinadas en una muestra de varias capas.
+\end{itemize}
+El desdoblamiento cuadrupolar admite signo ($-4$ a 4\,mm/s, QS $=eQV_{zz}/2$): no cambia un doblete
+de polvo, pero sí un sextete (desplazamiento $2\varepsilon$) o una muestra con textura. El
+ensanchamiento se da en múltiplos de $\Gamma_0$ desde 1. \archivo{docs/interfaz.md} recoge la
+organización, las pruebas y los problemas resueltos; la \emph{Guía técnica}, el significado de
+cada control.
+
 \section{Siguiente}
 
-El siguiente paso es la interfaz en C\# sobre \archivo{sim/Moss.Interop}, con las ventanas de
-Interactive\_Moss: simulación, verificación y editor de componentes. No hace falta implementar lo
-de Nexus que Interactive\_Moss no usa: ensanchamiento gaussiano, textura, factor de la fuente
-distinto de 1 y filtrado temporal.
+La vista Mössbauer 3D de la simulación, todavía sin definir. No hace falta implementar lo de Nexus
+que Interactive\_Moss no usa: ensanchamiento gaussiano, textura, factor de la fuente distinto de 1
+y filtrado temporal.
 
 \end{document}

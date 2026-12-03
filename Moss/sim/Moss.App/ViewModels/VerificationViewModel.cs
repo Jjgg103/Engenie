@@ -25,6 +25,8 @@ public sealed record PhaseRow(IBrush Color, string Name, string MossMaterial, st
 public sealed record ComparisonRow(int Number, string Materials, string Probability, string BicDelta,
                                    string Chi2Reduced, string Chi2Fingerprint, string Explained);
 
+public sealed record IdentificationRow(int Number, string Materials, string Probability, string Confidence, string Assignment);
+
 /// <summary>
 /// Verificación de un espectro experimental: el port de la ventana «Espectro cargado» de
 /// Interactive_Moss (datos experimentales, «Calibrar», candidatos de la biblioteca, refinamiento y
@@ -56,6 +58,15 @@ public sealed partial class VerificationViewModel : ObservableObject
         _status = status;
         Editor = new EditorViewModel(engine, editorContext, status);
         Editor.PlotChanged += () => PlotChanged?.Invoke();
+        Editor.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(EditorViewModel.IsOpen) or nameof(EditorViewModel.IsFreeMode) or nameof(EditorViewModel.HasComponents))
+            {
+                OnPropertyChanged(nameof(CanIdentify));
+                OnPropertyChanged(nameof(CanSaveFit));
+                if (!Editor.IsOpen || !Editor.IsFreeMode) ClearIdentification();
+            }
+        };
         foreach (var i in analyzableIsotopes) Isotopes.Add(i);
         _isotope = Isotopes.Contains("Fe57") ? "Fe57" : Isotopes.FirstOrDefault() ?? "Fe57";
         UpdateReferenceOptions();
@@ -405,6 +416,199 @@ public sealed partial class VerificationViewModel : ObservableObject
                          (failures.Count > 0 ? "\nNo se pudieron refinar: " + string.Join("; ", failures) : "");
         OnPropertyChanged(nameof(HasComparison));
         if (cands.Count > 0) { ComparisonIndex = -1; ComparisonIndex = 0; }
+    }
+
+    // ───── Libertad total: componentes propias ─────
+    public ObservableCollection<IdentificationRow> Identifications { get; } = new();
+    [ObservableProperty] private string _identificationTitle = "";
+    [ObservableProperty] private string _identificationText = "";
+    [ObservableProperty] private IBrush _identificationColor = Brushes.White;
+    public bool HasIdentification => IdentificationTitle.Length > 0;
+    public bool HasIdentificationRows => Identifications.Count > 0;
+    public bool CanIdentify => Editor.IsOpen && Editor.IsFreeMode && Editor.HasComponents && !IsBusy;
+    public bool CanSaveFit => Editor.IsOpen;
+    partial void OnIdentificationTitleChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasIdentification));
+        OnPropertyChanged(nameof(HasIdentificationRows));
+    }
+    partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanIdentify));
+
+    /// <summary>Desplazamiento δ que se sumó a las velocidades de la propuesta (NaN: la referencia es libre).</summary>
+    private double _freeShift = double.NaN;
+
+    private void ClearIdentification()
+    {
+        Identifications.Clear();
+        IdentificationTitle = IdentificationText = "";
+    }
+
+    /// <summary>
+    /// «Proponer»: el espectro calibrado (orden <c>prepare</c>) en una sesión del editor sin ninguna
+    /// componente. El usuario añade las que quiera, las mueve y ajusta; no hace falta calibrar
+    /// (descomponer) antes. Con la referencia del IS conocida, las velocidades se desplazan para que
+    /// los IS salgan respecto a ella.
+    /// </summary>
+    [RelayCommand]
+    private async Task Propose()
+    {
+        if (IsBusy) return;
+        var prepared = await Run("Preparando el espectro para la propuesta…", () => BaseRequest("prepare"));
+        if (prepared == null) return;
+        var v = Arr(prepared["velocity"]);
+        double shift = ReferenceByCalibration ? 0.0 : ReferenceFree ? double.NaN : (double)(ReferenceValue ?? 0);
+        _freeShift = shift;
+        var velocity = v.Select(x => x + (double.IsNaN(shift) ? 0 : shift)).ToArray();
+        var open = new JsonObject
+        {
+            ["command"] = "session_open",
+            ["model"] = new JsonObject
+            {
+                ["isotope"] = Isotope,
+                ["velocity"] = JsonSerializer.SerializeToNode(velocity),
+                ["layers"] = new JsonArray(),
+            },
+            ["data"] = new JsonObject { ["counts"] = prepared["counts"]!.DeepClone(), ["sigma"] = prepared["sigma"]!.DeepClone() },
+        };
+        IsBusy = true;
+        BusyText = "Abriendo la propuesta…";
+        try
+        {
+            if (!await Editor.OpenFree(open, 295)) { Message = Editor.StatusText; return; }
+            _refinement = null;
+            _comparison = null;
+            Comparisons.Clear();
+            OnPropertyChanged(nameof(HasRefinement));
+            OnPropertyChanged(nameof(HasComparison));
+            ClearIdentification();
+            bool scaleExact = !PerChannel ? ScaleIndex == 0 : !IsVmax || ScaleIndex == 0;
+            _status($"Propuesta abierta: {v.Length} puntos" +
+                    (scaleExact ? "" : " · escala de velocidad no exacta: IS, QS y B en unidades medidas") +
+                    (double.IsNaN(shift) ? " · referencia del IS libre: IS sin desplazar" : ""));
+        }
+        finally { IsBusy = false; BusyText = ""; }
+    }
+
+    /// <summary>
+    /// «Identificar»: compara las componentes propuestas con las huellas de la biblioteca (orden
+    /// <c>identify</c>), con la misma prueba χ² que «Calibrar». Usa los errores del último
+    /// «Ajustar libres»; sin ajuste, unos mínimos (0.02 mm/s en IS, 0.03 en QS, 0.3 T en B).
+    /// </summary>
+    [RelayCommand]
+    private async Task Identify()
+    {
+        if (!CanIdentify) return;
+        var components = Editor.IdentifyComponents();
+        var r = await Run("Buscando materiales para las componentes propuestas…", () =>
+        {
+            var req = BaseRequest("identify");
+            req.Remove("spectrum");
+            req.Remove("calibration");
+            // Las velocidades de la propuesta ya llevan la referencia: los IS están respecto a ella
+            if (!double.IsNaN(_freeShift)) req["options"]!["is_reference"] = 0.0;
+            req["components"] = components;
+            return req;
+        });
+        if (r == null) return;
+        Identifications.Clear();
+        var hs = r["hypotheses"]?.AsArray() ?? new JsonArray();
+        for (int h = 0; h < hs.Count; h++)
+        {
+            var hyp = hs[h]!;
+            double p = Num(hyp["probability"]);
+            var assign = (hyp["assignment"]?.AsArray() ?? new JsonArray())
+                .Select(a => $"{(int)Num(a!["component"]) + 1} → {a["material"]} (sitio {(int)Num(a["site"])}, {Fmt(100 * Num(a["probability"]), "0")} %)");
+            string extra = "";
+            if (r["options"] == null)
+            {
+                double k = Num(hyp["scale"]?["value"]), d = Num(hyp["reference"]?["value"]);
+                if (!double.IsNaN(k) && Math.Abs(k - 1) > 1e-6) extra += string.Create(Inv, $" · k {k:0.0000}");
+                if (!double.IsNaN(d) && Math.Abs(d) > 1e-6) extra += string.Create(Inv, $" · δ {d:+0.000;-0.000}");
+            }
+            Identifications.Add(new IdentificationRow(h + 1, string.Join(" + ", Strings(hyp["materials"])),
+                double.IsNaN(p) ? "—" : Fmt(100 * p, "0") + " %", hyp["confidence"]?.ToString() ?? "",
+                string.Join(" · ", assign) + extra));
+        }
+        string verdict = r["verdict"]?.ToString() ?? "no";
+        int n = components.Count;
+        int discarded = (int)Num(r["discarded_formula"]);
+        (IdentificationTitle, IdentificationColor) = verdict switch
+        {
+            "si" => ("✔ Las componentes propuestas corresponden a: " + Identifications[0].Materials,
+                     (IBrush)new SolidColorBrush(Color.FromRgb(0x3D, 0xD6, 0x8C))),
+            "parcial" => ("◐ Coincidencia parcial: " + Identifications[0].Materials + " (alguna componente queda sin explicar)",
+                          new SolidColorBrush(Color.FromRgb(0xFF, 0xB0, 0x3B))),
+            "indeterminado" => ($"? Compatible con {Identifications[0].Materials}, pero sin datos para confirmarlo",
+                                new SolidColorBrush(Color.FromRgb(0x9A, 0x9A, 0xA4))),
+            _ => ($"✘ Ninguno de los {(int)Num(r["materials"])} materiales de {r["isotope"]} de la biblioteca encaja" +
+                  (discarded > 0 ? $" ({discarded} descartados por la fórmula)" : ""),
+                  new SolidColorBrush(Color.FromRgb(0xFF, 0x5C, 0x5C))),
+        };
+        var fr = r["fractions"]?.AsArray() ?? new JsonArray();
+        IdentificationText = $"{n} componente(s) propuestas; áreas " +
+            string.Join(", ", fr.Select((f, i) => $"{i + 1}: {Fmt(100 * Num(f!["value"]), "0.0")} %")) +
+            ". Prueba χ² con las huellas (IS, QS/2ε, B y razón de áreas), como «Calibrar»; " +
+            (Editor.FitText.StartsWith("Ajustado") ? "errores del último ajuste." : "sin ajuste: errores mínimos supuestos (ajuste los libres para afinarla).");
+    }
+
+    // ───── Residuos ─────
+    private static readonly Color ResidualColor = Color.FromRgb(0x4C, 0xA3, 0xFF);
+    private static readonly Color GuideColor = Color.FromRgb(0x8A, 0x8A, 0x92);
+
+    /// <summary>
+    /// Residuos (N − ajuste)/σ del ajuste que se ve: el del editor o la propuesta (en tiempo real),
+    /// el del refinamiento o el de la descomposición. Con ±2σ como guía: un buen ajuste deja ~95 %
+    /// de los puntos dentro, sin tramos de un mismo signo.
+    /// </summary>
+    public (PlotSeries[] Series, string Title) CurrentResiduals()
+    {
+        double[]? v = null, r = null;
+        double chi2 = double.NaN;
+        string what = "";
+        if (Editor.IsOpen && Editor.Residuals() is { } e)
+        {
+            (v, r, chi2) = e;
+            what = Editor.IsFreeMode ? "de la propuesta" : "del editor";
+        }
+        else if (_refinement is { } rf && rf["fit"] is JsonObject fit && fit["residuals"] is JsonArray res)
+        {
+            v = Arr(fit["velocity"]);
+            r = Arr(res);
+            chi2 = Num(rf["chi2_reduced"]);
+            what = "del refinamiento";
+        }
+        else if (_analysis != null && SelectedModel() is { } m)
+        {
+            var (k, _) = ScaleAndReference(SelectedHypothesis());
+            if (double.IsNaN(k)) k = 1;
+            var vm = Arr(_analysis["prepared"]!["velocity"]);
+            var y = Arr(_analysis["prepared"]!["counts"]);
+            var sg = Arr(_analysis["prepared"]!["sigma"]);
+            var fitN = Arr(m["curves"]!["fit"]);
+            double b0 = Num(m["baseline"]?["value"]), s0 = Num(m["slope"]?["value"]);
+            if (double.IsNaN(s0)) s0 = 0;
+            if (vm.Length == y.Length && y.Length == fitN.Length && sg.Length == y.Length && b0 > 0)
+            {
+                v = vm.Select(x => k * x).ToArray();
+                r = new double[y.Length];
+                for (int i = 0; i < y.Length; i++)
+                    r[i] = sg[i] > 0 ? (y[i] - fitN[i] * b0 * (1 + s0 * vm[i])) / sg[i] : 0;
+                chi2 = Num(m["chi2_reduced"]);
+                what = "de la descomposición";
+            }
+        }
+        if (v == null || r == null || v.Length == 0) return (Array.Empty<PlotSeries>(), "Residuos");
+        double lo = v.Min(), hi = v.Max();
+        int inside = r.Count(x => Math.Abs(x) <= 2);
+        var list = new List<PlotSeries>
+        {
+            new("Residuo", v, r, ResidualColor, Thickness: 1.4, Points: true),
+            new("", new[] { lo, hi }, new[] { 0.0, 0.0 }, GuideColor, Thickness: 1),
+            new("±2σ", new[] { lo, hi }, new[] { 2.0, 2.0 }, GuideColor, Dashed: true, Thickness: 1),
+            new("", new[] { lo, hi }, new[] { -2.0, -2.0 }, GuideColor, Dashed: true, Thickness: 1),
+        };
+        string title = string.Create(Inv, $"Residuos (N − ajuste)/σ {what} · χ² reducido {chi2:0.000} · {100.0 * inside / r.Length:0} % dentro de ±2σ");
+        return (list.ToArray(), title);
     }
 
     // ───── Resultado del análisis ─────
@@ -828,7 +1032,7 @@ public sealed partial class VerificationViewModel : ObservableObject
         string name = System.IO.Path.GetFileName(File.Path);
         var list = new List<PlotSeries>();
         if (Editor.IsOpen)
-            return (Editor.CurrentPlot(), $"Editor de componentes: {name}", "Velocidad (mm/s)", Normalized);
+            return (Editor.CurrentPlot(), $"{(Editor.IsFreeMode ? "Libertad total" : "Editor de componentes")}: {name}", "Velocidad (mm/s)", Normalized);
         if (_refinement is { } r && r["fit"] is JsonObject fit)
         {
             double b = Num(r["baseline"]?["counts"]);

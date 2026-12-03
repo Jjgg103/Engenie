@@ -1,8 +1,9 @@
 # Interfaz de Moss (`sim/Moss.App`)
 
-Guía técnica de la interfaz en C# para continuar el trabajo: qué hay, cómo está organizado, cómo se
-prueba, qué falta y los problemas ya resueltos que conviene no repetir. El protocolo del motor está
-en `protocolo.md` y la física, en `informe_tecnico.pdf`.
+Notas de trabajo de la interfaz en C# para continuar el trabajo: qué hay, cómo está organizado, cómo
+se prueba, qué falta y los problemas ya resueltos que conviene no repetir. Qué significa cada control
+(unidades, rangos, Γ₀ = ħ/τ, signo del QS…) está en `guia_tecnica.pdf`; el protocolo del motor, en
+`protocolo.md`, y la física, en `informe_tecnico.pdf`.
 
 ## Decisiones
 
@@ -49,8 +50,8 @@ pantalla), motor 6 ms (10 ms con QS σ, 21 sitios), dibujo < 1 ms, latencia medi
 | `ViewModels/ParameterItem.cs` | Un parámetro continuo: deslizador más casilla numérica (`BoxValue` en `decimal`), `IsVisible`, `IsEnabled` y el evento `Changed`. La plantilla está en `MainWindow.axaml` (`Window.DataTemplates`). |
 | `ViewModels/PhysicalControls.cs` | Controles físicos, port de `ControlesFisicos.java`: entorno, cristal, áreas de los picos y su sincronización (A2/A3 ligado al ángulo del campo externo cuando orienta la muestra). |
 | `Physics/MossbauerPhysics.cs` | Port de `FisicaMossbauer.java`: Debye (f y Doppler de 2º orden), Brillouin y razones de áreas. |
-| `ViewModels/VerificationViewModel.cs` | Verificación, port de `VentanaEspectroCargado` y `PanelDatosExperimentales`: petición común de `analyze`, `refine` y `compare`, filas de las tablas, veredicto, detalle, refinamiento, comparación y «Añadir a la biblioteca». Abre y cierra el editor (`EditCommand`, `Editor.Close()` al cargar, calibrar, refinar, comparar o elegir otro candidato). |
-| `ViewModels/EditorViewModel.cs` | Editor de componentes, port de `EditorComponentes.java` sobre `session_*`: componentes, modos Nexus / Físico / Simple, «libre», «Ajustar libres», «Restaurar», restricciones («Ligar»), añadir y quitar componentes, y su gráfica. |
+| `ViewModels/VerificationViewModel.cs` | Verificación, port de `VentanaEspectroCargado` y `PanelDatosExperimentales`: petición común de `analyze`, `refine` y `compare`, filas de las tablas, veredicto, detalle, refinamiento, comparación y «Añadir a la biblioteca». Abre y cierra el editor (`EditCommand`, `Editor.Close()` al cargar, calibrar, refinar, comparar o elegir otro candidato). «Libertad total»: `ProposeCommand`, `IdentifyCommand` (tabla `Identifications`) y los residuos de la gráfica de abajo (`CurrentResiduals`). |
+| `ViewModels/EditorViewModel.cs` | Editor de componentes, port de `EditorComponentes.java` sobre `session_*`: componentes, modos Nexus / Físico / Simple, «libre», «Ajustar libres», «Restaurar», restricciones («Ligar»), añadir y quitar componentes, y su gráfica. También la propuesta de «Libertad total» (`OpenFree`, `IsFreeMode`, `ScaleToData`), los errores del último ajuste (`_errors`), `Residuals()`, `IdentifyComponents()` y `ExportText()` («Guardar ajuste…»). |
 | `ViewModels/EditorParameter.cs` | Una fila del editor: deslizador con el intervalo alrededor del valor (`Show`), casilla que amplía el intervalo si se escribe fuera, «libre» y «ligado». Plantilla en `MainWindow.axaml`. |
 | `ViewModels/OverlapViewModel.cs` | Solapamiento de fases, port de `VentanaSolapamiento`: `OverlapPhase` (la petición de la simulación al pulsar «Añadir al solapamiento»), fracciones, espesor total, intervalo, una petición `spectrum` con `per_layer`, tabla de áreas y profundidades, vistas y exportación. |
 | `Simulation/SessionChannel.cs` | Peticiones a la sesión, de una en una: `Submit` (`session_set`, la última gana) y `RunAsync` (ajustar, añadir, ligar…, después del cambio pendiente). |
@@ -138,8 +139,12 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
   de `-window root` sale vacía con el compositor) y pulsar con
   `xdotool mousemove --window <id> X Y click 1`. `xdotool search` puede quedarse colgado: mejor
   `xwininfo`.
-- Al cerrar la aplicación desde un script, `pkill -f 'net8.0/[M]ossSim.dll'` (con el corchete, para
-  que el patrón no coincida con el propio comando).
+- Al cerrar la aplicación desde un script: `pgrep -f 'MossSim[.]dll' | xargs -r kill`, **en una orden
+  aparte**. Si va en la misma orden que otras cosas (por ejemplo, ediciones con Python en un
+  heredoc), el patrón puede coincidir con la línea de comandos de la propia shell, que muere (código
+  144) y deja sin hacer el resto de la orden.
+- Desplazar el panel izquierdo: `xdotool mousemove --window <id> 178 500 click 5` (4 hacia arriba).
+  Los combos se eligen con `click 1` y después `xdotool key Down` y `Return`.
 
 ## Problemas ya resueltos
 
@@ -170,7 +175,7 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
 | `VentanaRefinamiento` | Sección de refinamiento y comparación de «Verificación» | Hecho |
 | `EditorComponentes`, `MotorEditor`, `editor.py` | «Editar componentes» en «Verificación» | Hecho |
 | «Añadir componente» de `PanelDatosExperimentales` | Sección «Añadir componente» del editor | Hecho |
-| `VentanaSolapamiento`, `GraficoSolapamiento`, «Solapar espectros» | Pestaña «Solapamiento» y «Añadir al solapamiento» (Ctrl+L) | Hecho, salvo «Guardar imagen» |
+| `VentanaSolapamiento`, `GraficoSolapamiento`, «Solapar espectros» | Pestaña «Solapamiento» y «Añadir al solapamiento» (Ctrl+L) | Hecho |
 | Guardar el espectro | Archivo → Guardar espectro simulado | Hecho |
 
 ## Lo siguiente
@@ -181,7 +186,8 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
   «Ajustar libres» puede diferir del «refinado» con el mismo χ².
 - La tabla de refinamiento de la parte de abajo es la del candidato al abrir el editor; no sigue a
   los cambios del editor.
-- Pendiente si hace falta: guardar el modelo editado (como espectro o como huella).
+- Guardar el modelo editado: hecho con «Guardar ajuste…» (texto con parámetros, errores, modelo
+  JSON y columnas). Guardarlo como huella sigue pendiente si hace falta.
 
 ### Notas del solapamiento (hecho)
 
@@ -189,7 +195,10 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
   (la configuración del momento; cambiar después la simulación no las cambia).
 - El área total / Σ fases baja de 1 solo si líneas de fases distintas coinciden en velocidad y la
   muestra es gruesa: la saturación de cada fase ya está en su propia área.
-- Falta «Guardar imagen» (PNG de la gráfica) del original.
+- «Guardar imagen…» (`MainWindow.SavePng`): PNG de la gráfica tal como se ve, al doble de
+  resolución. Se dibuja a 96 ppp con `PushTransform(escala)`: con un `RenderTargetBitmap` a 192 ppp,
+  Avalonia 11.3 aplica la escala dos veces tras cerrar un `PushClip` y la leyenda sale fuera de la
+  imagen. `SavePng` sirve para cualquier `SpectrumView`.
 
 ### Notas de los efectos experimentales (hecho)
 
@@ -206,6 +215,38 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
   (efecto geométrico); la deriva y la dispersión entre canales no se modelan y suben el χ². A
   diferencia del original, la distribución del QS se mantiene (fija) en el modelo. El ajuste se
   guarda con la clave del espectro, la medida y la vista (`FitKey`) y desaparece si cambian.
+
+### Notas de Libertad total, residuos y anchuras (hecho)
+
+- «Proponer» (`VerificationViewModel.Propose`): `prepare` con el espectro y la calibración; si la
+  calibración fija la referencia del IS (δ conocido), las velocidades se desplazan por δ para que el
+  IS de las componentes esté en la escala de la biblioteca, y «Identificar» manda entonces
+  `is_reference: 0`. Después `EditorViewModel.OpenFree` → `session_open` con `layers: []` (el motor
+  admite ahora un modelo sin capas: transmite 1, y `session_remove` puede quitar la última capa).
+  `PlotChanged` se llama después de `IsOpen = true`, o la gráfica no cambia a la propuesta.
+- Cada componente añadida en modo libre va en su capa «propia (n)» (material genérico), con
+  ensanchamiento 1,5. La primera se escala con `ScaleToData`: profundidad observada (mínimo suavizado
+  con 5 puntos frente al percentil 90) entre la del modelo, limitado a 0,01–20. Sin eso salía unas
+  diez veces más profunda que los datos. Las siguientes toman la mediana de los espesores.
+- «Identificar» (`IdentifyComponents`): tipo según la forma actual y la distribución; valores con los
+  errores del último «Ajustar libres» (`_errors`, también los de los ligados); `width` = (ens + 1)·Γ₀
+  (anchura observada con la fuente, la que usa la descomposición); fracción = área de la componente.
+  Sin ajuste, el motor usa los errores mínimos de la descomposición: la identificación es
+  orientativa.
+- Residuos (`CurrentResiduals`): del estado de la sesión (`spectrum.residuals`) con el editor o la
+  propuesta abiertos; si no, `fit.residuals` del refinamiento; si no, (y − ajuste)/σ de la
+  descomposición. Gráfica `ResidualPlot` entre dos divisores en el panel derecho
+  (`RowDefinitions="3*,4,1.5*,4,2*"`). Título con χ²ν y % dentro de ±2σ.
+- Ensanchamiento: deslizadores 1–10 «× Γ₀» y límite 1 en el motor (antes 0,1 en la interfaz y 0,5 en
+  el ajuste). Razón de ensanchamientos (`broadening_ratio`) en «Áreas y anchuras de los picos» (modo
+  físico) y en el editor («Razón ensanch.», clave `rens`; no en singletes). QS de −4 a 4 con signo.
+- Masa: «Forma de la muestra» (solo controles físicos) → masa (mg) y diámetro del portamuestras
+  (mm); `ThicknessUm` = m/(ρ·π(D/2)²), con ρ de `list` y la fracción del elemento resonante de las
+  masas atómicas de `elements.json`.
+- Validación: sin ventana (proyecto de consola) y con ventana sobre la β-hematina (doblete libre con
+  razón: χ²ν 31,9 → 1,088, 95 % dentro de ±2σ; «Identificar» da «ninguno encaja», como debe, porque
+  no está en la biblioteca). Motor: 142 comprobaciones (145 con `MOSS_SPECTRA` apuntando a la
+  carpeta de los espectros reales).
 
 ### 1. Mössbauer 3D
 

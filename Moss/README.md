@@ -13,14 +13,14 @@ validarlo.
 | `sim/` | C#: `Moss.App` (la interfaz, Avalonia), `Moss.Interop` (binding de `libmossengine`) y `Moss.Interop.Check` (comprobación y ejemplo). Abrir `Moss.sln` en Rider. |
 | `data/` | Isótopos, materiales y secciones eficaces electrónicas (JSON); huellas de los materiales (`fingerprints.txt`) y temperaturas de Debye y orden magnético (`material_physics.json`) para el análisis. |
 | `reference/` | Scripts con Nexus: exportar los datos y generar los espectros de referencia; `make_analysis_references.py` resuelve con el Interactive_Moss original los casos del análisis. |
-| `docs/` | `protocolo.md` (protocolo JSON de `moss_cli`), `informe_tecnico.pdf` (decisiones, física, proceso y validación del motor) e `interfaz.md` (guía técnica de la interfaz: organización, pruebas, problemas resueltos y lo siguiente). |
+| `docs/` | `guia_tecnica.pdf` (qué significa cada parámetro, con sus unidades y rangos, y dónde está cada fórmula en el código), `protocolo.md` (protocolo JSON de `moss_cli`), `informe_tecnico.pdf` (decisiones, física, proceso y validación del motor) e `interfaz.md` (notas de trabajo de la interfaz: organización, pruebas, problemas resueltos y lo siguiente). |
 
 ## Compilar y probar
 
 ```bash
 cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Moss/engine/build -j
-./Moss/engine/build/moss_validation      # 136 comprobaciones, 10-25 s (139 con MOSS_SPECTRA)
+./Moss/engine/build/moss_validation      # 142 comprobaciones, 10-25 s (145 con MOSS_SPECTRA=carpeta de los espectros reales)
 ./Moss/engine/build/moss_capi_test       # la biblioteca compartida por su API C, con 8 hilos
 dotnet run --project Moss/sim/Moss.Interop.Check   # el binding de C# (compila el motor él solo)
 dotnet run --project Moss/sim/Moss.App -c Release  # la interfaz (--bench ARCHIVO: mide la actualización en vivo)
@@ -168,8 +168,8 @@ Hecho:
   parámetros y sesión con estado;
 - el análisis de espectros experimentales: calibración, plegado, descomposición, verificación con
   las huellas, refinamiento y comparación de candidatos;
-- `moss_cli` con `version`, `list`, `spectrum`, `fit`, `prepare`, `analyze`, `refine`, `compare` y
-  `session_*` (incluida `session_load`);
+- `moss_cli` con `version`, `list`, `spectrum`, `fit`, `prepare`, `analyze`, `refine`, `compare`,
+  `identify` y `session_*` (incluida `session_load`);
 - la biblioteca compartida `libmossengine` con API C (las mismas órdenes en JSON) y su binding de
   C#, `sim/Moss.Interop`, comprobado con el recorrido completo de la interfaz.
 
@@ -201,9 +201,18 @@ latencia mediana del control a la pantalla 9–22 ms.
   identificar en `~/.local/share/Moss/HuellasUsuario.txt` (mismo formato que
   `data/fingerprints.txt`), que se usa en las verificaciones siguientes.
 
-Siguiente en la interfaz (plan en `docs/interfaz.md`): editor de componentes (sesión del motor),
-solapamiento de fases, los efectos experimentales de la ventana Interactive (ruido, no linealidad,
-deriva) y la vista Mössbauer 3D.
+- **Editor de componentes**, **solapamiento de fases** y **efectos experimentales** de la ventana
+  Interactive, con su ajuste.
+- **Libertad total** (en «Verificación»): «Proponer» abre el editor sin componentes sobre el espectro
+  calibrado para ajustarlo con componentes propias, «Identificar» busca el material que les
+  corresponde (orden `identify`) y «Guardar ajuste…» lo exporta. Una gráfica de residuos
+  (N − ajuste)/σ sigue en tiempo real al editor, a la propuesta, al refinamiento o a la
+  descomposición.
+- Ensanchamiento en múltiplos de la anchura natural Γ₀ = ħ/τ (desde 1), razón de ensanchamientos
+  (líneas exteriores / interiores), QS con signo y muestra por masa (polvo o pastilla) además de
+  por espesor.
+
+Siguiente en la interfaz: la vista Mössbauer 3D (sin definir).
 
 No hace falta para la interfaz, porque Interactive_Moss no lo usa: ensanchamiento gaussiano, textura,
 factor de la fuente distinto de 1 y filtrado temporal de Nexus.

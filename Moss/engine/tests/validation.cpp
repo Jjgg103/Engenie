@@ -260,7 +260,7 @@ void testFit(const Engine& engine) {
         Json start = two;
         Json& sites = start["layers"].at(0)["sites"];
         sites.at(0)["magnetic_field"] = 31.5;
-        sites.at(0)["broadening"] = 1.0;
+        sites.at(0)["broadening"] = 1.05;   // no en el límite físico (Γ ≥ Γ₀): ahí el ajuste lo congelaría
         sites.at(1)["weight"] = 0.2;
         sites.at(1)["quadrupole"] = 0.6;
         sites.at(1)["isomer"] = 0.2;
@@ -656,7 +656,10 @@ void testAnalysis(const Engine& engine) {
             // refinado de Moss lo refleja (Nexus ajusta con el mismo desplazamiento y no lo ve)
             checkAbs(name + ": IS con el desplazamiento de Nexus", phases[0]["sites"][0]["isomer"]["value"].asNumber(), 0.0155, 0.002);
         } else {
-            checkAbs(name + ": χ²_ν", r["result"]["chi2_reduced"].asNumber(), py["chi2_reduced"].asNumber(), 0.01);
+            // refinar.py dejaba bajar el ensanchamiento a 0,5 Γ₀; Moss no lo deja bajar de Γ₀ (anchura
+            // natural), así que su χ²_ν puede quedar algo por encima, nunca por debajo
+            const double c2 = r["result"]["chi2_reduced"].asNumber(), c2py = py["chi2_reduced"].asNumber();
+            checkAbs(name + ": χ²_ν (≥ el de refinar.py, con Γ ≥ Γ₀)", c2 >= c2py - 0.01 ? std::max(0.0, c2 - c2py - 0.01) : c2py - c2, 0, 0.01);
             checkAbs(name + ": χ² de las huellas", r["result"]["chi2_fingerprint"].asNumber(), py["chi2_fingerprint"].asNumber(), 0.05);
         }
         if (c["name"].asString() == "nexus_alfaFe_hematita") {
@@ -670,6 +673,65 @@ void testAnalysis(const Engine& engine) {
     }
 }
 
+// Razón de ensanchamientos (anchura de cada línea) e identificación de componentes dadas
+void testWidthsAndIdentify(const Engine& engine) {
+    std::printf("\n-- Razón de ensanchamientos e identificación de componentes propias\n");
+    auto spectrum = [&](double ratio, double field, double qs, double range = 10, int channels = 20001) {
+        Json req = Json::parse(R"({"command":"spectrum","isotope":"Fe57","velocity":{"min":-10,"max":10,"channels":20001},
+            "layers":[{"material":"Fe","thickness":1,"sites":[{"isotropic":true,"broadening":3}]}]})");
+        Json& s = req["layers"].at(0)["sites"].at(0);
+        s["broadening_ratio"] = ratio;
+        s["magnetic_field"] = field;
+        s["quadrupole"] = qs;
+        req["velocity"]["min"] = -range;
+        req["velocity"]["max"] = range;
+        req["velocity"]["channels"] = channels;
+        return engine.handle(req)["result"];
+    };
+    auto area = [](const Json& r) {
+        const auto v = r["velocity"].asNumbers(), I = r["intensity"].asNumbers();
+        const double base = *std::max_element(I.begin(), I.end());
+        double a = 0;
+        for (size_t i = 1; i < v.size(); ++i) a += 0.5 * (v[i] - v[i - 1]) * (2 - (I[i] + I[i - 1]) / base);
+        return a;
+    };
+    // Anchura a media altura de la línea con el mínimo más cercano a v0
+    auto fwhm = [](const Json& r, double v0) {
+        const auto v = r["velocity"].asNumbers(), I = r["intensity"].asNumbers();
+        const double base = *std::max_element(I.begin(), I.end());
+        size_t k = 0;
+        for (size_t i = 0; i < v.size(); ++i) if (std::fabs(v[i] - v0) < std::fabs(v[k] - v0)) k = i;
+        while (k > 0 && I[k - 1] < I[k]) --k;
+        while (k + 1 < v.size() && I[k + 1] < I[k]) ++k;
+        const double half = base - (base - I[k]) / 2;
+        size_t a = k, b = k;
+        while (a > 0 && I[a] < half) --a;
+        while (b + 1 < v.size() && I[b] < half) ++b;
+        return v[b] - v[a];
+    };
+    const double g = engine.isotopes().get("Fe57").gammaVelocity();
+    const Json s1 = spectrum(1.0, 33, 0), s2 = spectrum(2.0, 33, 0);
+    // El área, en ±200 mm/s para que las alas de las lorentzianas no se salgan
+    checkAbs("Razón 2 en un sextete: el área se conserva", area(spectrum(2.0, 33, 0, 200, 40001)) / area(spectrum(1.0, 33, 0, 200, 40001)),
+             1.0, 2e-3);
+    // Absorbente fino: anchura observada = fuente (Γ₀) + absorbente (3Γ₀ en 3-4, 6Γ₀ en 1-6)
+    checkAbs("Razón 2: líneas 1-6 de (1 + 6)Γ₀", fwhm(s2, 5.3) / g, 7.0, 0.1);
+    checkAbs("Razón 2: líneas 3-4 sin cambio, (1 + 3)Γ₀", fwhm(s2, 0.84) / g, fwhm(s1, 0.84) / g, 0.05);
+    const Json d = spectrum(1.5, 0, 3.0);
+    checkAbs("Doblete, razón 1,5: Γ+ / Γ− de las líneas del absorbente", (fwhm(d, 1.5) / g - 1) / (fwhm(d, -1.5) / g - 1), 1.5, 0.03);
+
+    const Json id = engine.handle(Json::parse(R"({"command":"identify","isotope":"Fe57","components":[
+        {"type":"sextet","isomer":{"value":0.37,"error":0.01},"quadrupole":{"value":-0.2,"error":0.01},
+         "magnetic_field":{"value":51.5,"error":0.1},"fraction":0.6},
+        {"type":"sextet","isomer":0.0,"quadrupole":0.0,"magnetic_field":33.0,"fraction":0.4}]})"));
+    check(id["ok"].asBool() && id["result"]["verdict"].asString() == "si" &&
+          id["result"]["hypotheses"][0]["materials"].size() == 2,
+          "identify: dos sextetes propios → α-Fe + hematita");
+    const Json none = engine.handle(Json::parse(R"({"command":"identify","isotope":"Fe57","components":[
+        {"type":"doublet","isomer":2.9,"quadrupole":0.1,"fraction":1}]})"));
+    check(none["ok"].asBool() && none["result"]["verdict"].asString() == "no", "identify: un doblete imposible no coincide");
+}
+
 } // namespace
 
 int main() {
@@ -681,6 +743,7 @@ int main() {
     testFit(engine);
     testEditor(engine);
     testAnalysis(engine);
+    testWidthsAndIdentify(engine);
     std::printf("\n%d correctas, %d fallidas\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

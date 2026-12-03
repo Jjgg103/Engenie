@@ -5,7 +5,7 @@
 // Respuesta: {"id": <el mismo>, "ok": true, "result": {...}}  o  {"id": ..., "ok": false, "error": "..."}
 //
 // Órdenes: "version", "list", "spectrum", "fit", las del análisis de espectros experimentales
-// ("prepare", "analyze", "refine", "compare") y las de la sesión del editor de componentes,
+// ("prepare", "analyze", "refine", "compare", "identify") y las de la sesión del editor de componentes,
 // "session_*" (ver docs/protocolo.md).
 #include "moss/fingerprints.hpp"
 #include "moss/isotope.hpp"
@@ -46,6 +46,7 @@ private:
     Json commandAnalyze(const Json& req) const;
     Json commandRefine(const Json& req) const;
     Json commandCompare(const Json& req) const;
+    Json commandIdentify(const Json& req) const;
     Json refine(const AnalysisRun& run, size_t model, size_t hypothesis) const;
     std::vector<analysis::Fingerprint> fingerprints(const Json& req) const;
 

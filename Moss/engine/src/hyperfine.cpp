@@ -1,5 +1,8 @@
 #include "moss/hyperfine.hpp"
 
+#include <cmath>
+#include <limits>
+
 #include "moss/constants.hpp"
 
 #include <cmath>
@@ -106,12 +109,33 @@ HyperfineSite HyperfineSite::fromJson(const Json& j) {
     for (int i = 0; i < HyperfineParameters::Count; ++i) s.params[i] = j.number(kNames[i], 0.0);
     if (const Json* v = j.find("isomer_shift")) s.params[HyperfineParameters::Isomer] = v->asNumber();
     s.broadening = j.number("broadening", 1.0);
+    s.broadeningRatio = j.number("broadening_ratio", 1.0);
     s.isotropic = j.boolean("isotropic", false);
     if (const Json* f = j.find("lamb_moessbauer")) s.lambMoessbauer = f->asNumber();
     if (const Json* d = j.find("distributions"))
         for (const auto& e : d->asArray()) s.distributions.push_back(Distribution::fromJson(e));
     if (!(s.broadening > 0.0)) throw std::runtime_error("sitio: broadening debe ser positivo");
+    if (!(s.broadeningRatio > 0.0)) throw std::runtime_error("sitio: broadening_ratio debe ser positivo");
     return s;
+}
+
+std::vector<double> HyperfineSite::widthFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines) const {
+    std::vector<double> out(lines.size(), 1.0);
+    if (broadeningRatio == 1.0 || lines.size() < 2) return out;
+    // Con campo, la distancia al centro (IS): las líneas 3-4 son las de referencia y las 1-6 las de
+    // la razón. Sin campo, la posición con signo: la línea de menor velocidad es la de referencia
+    const bool magnetic = std::fabs(p[HyperfineParameters::MagneticField]) > 1e-9;
+    std::vector<double> e(lines.size());
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const double d = lines[i].position - p[HyperfineParameters::Isomer];
+        e[i] = magnetic ? std::fabs(d) : d;
+        lo = std::min(lo, e[i]);
+        hi = std::max(hi, e[i]);
+    }
+    if (!(hi - lo > 1e-9)) return out;
+    for (size_t i = 0; i < lines.size(); ++i) out[i] = 1.0 + (broadeningRatio - 1.0) * (e[i] - lo) / (hi - lo);
+    return out;
 }
 
 std::vector<std::pair<double, HyperfineParameters>> HyperfineSite::expand() const {

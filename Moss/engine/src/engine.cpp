@@ -48,6 +48,8 @@ Json Engine::handle(const Json& request) const {
             result = commandRefine(request);
         } else if (cmd == "compare") {
             result = commandCompare(request);
+        } else if (cmd == "identify") {
+            result = commandIdentify(request);
         } else if (cmd.rfind("session_", 0) == 0) {
             result = commandSession(cmd, request);
         } else {
@@ -80,7 +82,7 @@ Json Engine::commandSpectrum(const Json& request) const {
 
     Sample sample;
     for (const auto& l : req["layers"].asArray()) sample.layers.push_back(Layer::fromJson(l, materials_));
-    if (sample.layers.empty()) throw std::runtime_error("spectrum: hace falta al menos una capa");
+    // Sin capas (una propuesta vacía del editor) no hay absorción: la intensidad es 1
 
     // Isótopo: el pedido o el del primer material que tenga uno
     std::string isoName = req.string("isotope", "");

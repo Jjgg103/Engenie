@@ -321,7 +321,6 @@ Json Engine::commandSession(const std::string& cmd, const Json& req) const {
         Json& layers = next.model["layers"];
         if (l < 0 || size_t(l) >= layers.size()) throw std::runtime_error("session_remove: no hay capa " + std::to_string(l));
         if (k < 0) {
-            if (layers.size() == 1) throw std::runtime_error("session_remove: no se puede quitar la única capa");
             layers = withoutIndex(layers, size_t(l));
         } else {
             Json& layer = layers.at(size_t(l));

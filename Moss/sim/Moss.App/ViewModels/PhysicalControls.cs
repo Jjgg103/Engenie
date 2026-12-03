@@ -7,10 +7,16 @@ namespace Moss.App.ViewModels;
 /// <summary>Propiedades del cristal de un material (data/material_physics.json).</summary>
 public sealed record MaterialPhysics(double? Debye, double Spin, double OrderTemperature, double Field0K, bool Antiferro);
 
-/// <summary>Datos del isótopo que usan los modelos (de la orden <c>list</c>).</summary>
-public sealed record IsotopeData(double EnergyEv, double MassU, double SpinGround, double SpinExcited)
+/// <summary>
+/// Datos del isótopo que usan los modelos (de la orden <c>list</c>). <see cref="GammaMmS"/> es la
+/// anchura natural Γ₀ = ħ/τ del estado excitado expresada como velocidad Doppler (Γ₀·c/E_γ).
+/// </summary>
+public sealed record IsotopeData(double EnergyEv, double MassU, double SpinGround, double SpinExcited, double GammaMmS = double.NaN)
 {
     public bool IsDipolar => SpinGround == 0.5 && SpinExcited == 1.5;
+
+    /// <summary>Γ₀ en energía (neV): Γ₀ (mm/s) · E_γ / c.</summary>
+    public double GammaNeV => GammaMmS * EnergyEv / 2.99792458e11 * 1e9;
 }
 
 /// <summary>Lo que los controles físicos pasan al motor en lugar de los parámetros de Nexus.</summary>
@@ -50,7 +56,12 @@ public sealed partial class PhysicalControls : ObservableObject
         DoubletRatio = new ParameterItem("doublet_ratio", "A+/A− (doblete)", "", 0.6, 3, 1, 0.01, "0.00",
             "Razón entre las áreas de la línea de mayor y de menor velocidad del doblete");
         Ratios = new[] { SextetRatio, DoubletRatio };
-        foreach (var p in Environment.Concat(Ratios)) p.Changed += OnItemChanged;
+        WidthRatio = new ParameterItem("broadening_ratio", "Razón de ensanchamientos", "", 0.2, 5, 1, 0.01, "0.00",
+            "Anchura de las líneas exteriores entre la de las interiores (Γ₁₆/Γ₃₄ del sextete, como en Recoil) o, sin campo, " +
+            "de la línea de mayor velocidad entre la de menor (Γ+/Γ− del doblete). Con 1 todas tienen el ensanchamiento " +
+            "de «Parámetros hiperfinos»; las demás líneas se interpolan según su distancia al centro. El área de cada línea no cambia.");
+        Widths = new[] { WidthRatio };
+        foreach (var p in Environment.Concat(Ratios).Concat(Widths)) p.Changed += OnItemChanged;
         Refresh();
     }
 
@@ -64,6 +75,8 @@ public sealed partial class PhysicalControls : ObservableObject
     public ParameterItem SextetRatio { get; }
     public ParameterItem DoubletRatio { get; }
     public ParameterItem[] Ratios { get; }
+    public ParameterItem WidthRatio { get; }
+    public ParameterItem[] Widths { get; }
 
     // ───── Cristal (se rellena al elegir el material y se puede editar) ─────
     public string[] SpinOptions { get; } = { "0", "1/2", "1", "3/2", "2", "5/2", "3", "7/2" };
@@ -135,7 +148,7 @@ public sealed partial class PhysicalControls : ObservableObject
     public void Reset()
     {
         _loading = true;
-        foreach (var p in Environment.Concat(Ratios)) p.Reset();
+        foreach (var p in Environment.Concat(Ratios).Concat(Widths)) p.Reset();
         _powderChosen = true;
         _loading = false;
         Refresh();
@@ -250,6 +263,8 @@ public sealed partial class PhysicalControls : ObservableObject
         }
         if (_isotope is { IsDipolar: false })
             areas += $"\n{_isotopeName} no es 1/2 → 3/2: las razones son orientativas";
+        if (Math.Abs(WidthRatio.Value - 1) > 1e-9)
+            areas += $"\nAnchuras: exteriores (o Γ+) = {WidthRatio.Value.ToString("0.00", Inv)} × interiores (o Γ−)";
         AreasText = areas;
     }
 

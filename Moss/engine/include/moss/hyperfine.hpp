@@ -57,6 +57,8 @@ private:
     std::vector<double> delta_, weight_;
 };
 
+struct AbsorptionLine;
+
 class HyperfineSite {
 public:
     HyperfineSite() = default;
@@ -64,13 +66,20 @@ public:
 
     double weight = 1.0;
     HyperfineParameters params;
-    double broadening = 1.0;     // anchura lorentziana en unidades de Γ (conserva el área de la línea)
+    double broadening = 1.0;     // anchura lorentziana en unidades de Γ₀ = ħ/τ (conserva el área de la línea)
+    // Razón de ensanchamientos (como Γ₁₆/Γ₃₄ de Recoil): con campo, la anchura crece con la distancia
+    // de la línea al centro, de `broadening` en las interiores a `broadening`·razón en las exteriores;
+    // sin campo, de la de menor velocidad (`broadening`) a la de mayor (`broadening`·razón)
+    double broadeningRatio = 1.0;
     bool isotropic = false;      // polvo: orientaciones al azar en 3D (campo y EFG fijos entre sí)
     std::optional<double> lambMoessbauer;   // propio del sitio; si no, el del material
     std::vector<Distribution> distributions;
 
     /// Sitios discretos (peso relativo, parámetros) del producto de todas las distribuciones.
     std::vector<std::pair<double, HyperfineParameters>> expand() const;
+
+    /// Factor de anchura de cada línea (1 en la de referencia), según `broadeningRatio`.
+    std::vector<double> widthFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines) const;
 };
 
 /// Línea de absorción: posición (mm/s) y matriz 2×2 de polarización (base de helicidades),

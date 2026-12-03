@@ -33,9 +33,10 @@ void defaults(const JsonPath& path, double& scale, double& lower, double& upper)
     else if (key == "isomer" || key == "isomer_shift" || key == "quadrupole") scale = 0.1;
     else if (key == "quadrupole_asymmetry") { scale = 0.1; lower = 0.0; upper = 1.0; }
     else if (key == "weight") { scale = 0.1; lower = 0.0; }
-    // Anchuras en unidades de Γ: por debajo de la natural no son físicas y harían la rejilla interna
-    // (paso Γ'/6) muy fina y lenta
-    else if (key == "broadening") { scale = 0.1; lower = 0.5; }
+    // Anchuras en unidades de Γ₀ = ħ/τ: por debajo de la natural no son físicas (el principio de
+    // incertidumbre fija la anchura mínima de la línea) y harían la rejilla interna muy fina y lenta
+    else if (key == "broadening") { scale = 0.1; lower = 1.0; }
+    else if (key == "broadening_ratio") { scale = 0.1; lower = 0.2; upper = 5.0; }
     else if (key == "thickness") { scale = 10.0; lower = 0.0; }
     else if (key == "lamb_moessbauer" || key == "abundance") { scale = 0.01; lower = 0.0; upper = 1.0; }
     else if (key == "fwhm") { scale = 0.1; lower = inDistribution ? 0.0 : 0.5; }

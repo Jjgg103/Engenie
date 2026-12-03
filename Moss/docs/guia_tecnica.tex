@@ -1,0 +1,662 @@
+% Guía técnica de Moss (motor e interfaz de espectroscopía Mössbauer de Engenie)
+% Compilar con pdfLaTeX:
+%   pdflatex guia_tecnica.tex   (dos veces, para el índice y las referencias)
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{babel}
+\babelprovide[import,main,hyphenrules=spanish nohyphenation]{spanish}
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{microtype}
+\usepackage[hyphens]{url}
+\usepackage[colorlinks,linkcolor=teal!70!black,urlcolor=teal!70!black]{hyperref}
+\usepackage{fancyhdr}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\emergencystretch}{3em}
+\tolerance=3000
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\headheight}{13pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Moss --- Guía técnica}
+\fancyhead[R]{\small\nouppercase{\leftmark}}
+\fancyfoot[C]{\small\thepage}
+
+\newcommand{\partible}[1]{\begingroup\def\_{\textunderscore\allowbreak}#1\endgroup}
+\newcommand{\archivo}[1]{\texttt{\partible{#1}}}
+\newcommand{\clase}[1]{\texttt{\textcolor{teal!60!black}{\partible{#1}}}}
+\newcommand{\clave}[1]{\texttt{\partible{#1}}}
+\newcommand{\boton}[1]{«\textsf{#1}»}
+\newcommand{\iso}[2]{$^{#1}$#2}
+\newcommand{\ee}{\mathrm{e}}
+\newcommand{\Gz}{\Gamma_0}
+\pdfstringdefDisableCommands{\def\clase#1{#1}\def\archivo#1{#1}\def\clave#1{#1}\def\partible#1{#1}\def\_{\textunderscore}\def\boton#1{#1}}
+
+\newtcolorbox{nota}[1][Nota]{colback=teal!4,colframe=teal!50!black,
+  fonttitle=\bfseries\small,title=#1,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt}
+\newtcolorbox{cuidado}[1][Cuidado]{colback=orange!5,colframe=orange!70!black,
+  fonttitle=\bfseries\small,title=#1,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt}
+
+% Tabla de parámetros: nombre, clave/unidad, rango, significado
+\newenvironment{parametros}{%
+  \small\renewcommand{\arraystretch}{1.15}%
+  \begin{longtable}{@{}>{\raggedright\bfseries}p{3.0cm}>{\raggedright}p{2.6cm}>{\raggedright}p{2.0cm}>{\raggedright\arraybackslash}p{7.6cm}@{}}}%
+  {\end{longtable}}
+
+\title{\textbf{Moss}\\[6pt]
+  \Large Guía técnica\\[4pt]
+  \normalsize Qué significa cada parámetro, de dónde sale cada número, cómo está organizado el código
+  y cómo se prueba}
+\author{Juan José García Gil\\[4pt]
+  \small Estado del código del 3 de diciembre de 2026 (sobre el commit \texttt{fc33a46})\\
+  \small Desarrollado con la ayuda de Claude (Anthropic), asistente de inteligencia artificial}
+\date{}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\begin{nota}[Cómo usar esta guía]
+Esta guía responde a «¿qué es este control y por qué tiene estos valores?» sin tener que leer el
+código. Complementa a otros tres documentos:
+\begin{itemize}
+  \item el \emph{Informe técnico} (\archivo{informe\_tecnico.pdf}), con las ecuaciones completas y la
+    validación;
+  \item \archivo{protocolo.md}, con cada orden JSON del motor;
+  \item \archivo{interfaz.md}, con las notas de trabajo de la interfaz.
+\end{itemize}
+Las referencias al código dan el archivo y la función, no el número de línea, para que sigan valiendo
+cuando el código cambie.
+
+\begin{itemize}
+  \item La sección~\ref{sec:unidades} fija las unidades y las constantes. Contesta a las preguntas
+    sobre $\hbar$, el ensanchamiento y el signo del cuadrupolar.
+  \item Las secciones~\ref{sec:simulacion} a~\ref{sec:solapamiento} recorren las tres pestañas de la
+    interfaz, control por control.
+  \item Las secciones~\ref{sec:codigo} a~\ref{sec:pruebas} describen el código, los flujos internos,
+    dónde está cada fórmula y cómo se prueba.
+\end{itemize}
+\end{nota}
+
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Unidades, constantes y tres preguntas frecuentes}
+\label{sec:unidades}
+
+\subsection{Velocidad Doppler como unidad de energía}
+
+Un espectro Mössbauer barre la energía del fotón moviendo la fuente: a velocidad $v$, el fotón de
+energía $E_\gamma$ llega con $E_\gamma(1+v/c)$. Por eso todas las energías hiperfinas se dan como la
+velocidad que produce ese desplazamiento:
+\begin{equation}
+  v = \frac{\Delta E}{E_\gamma}\,c .
+\end{equation}
+En \iso{57}{Fe} ($E_\gamma = 14{,}4125$\,keV), 1\,mm/s equivale a
+$14\,412{,}5\,\text{eV}\cdot10^{-3}/c = 48{,}08$\,neV. En el código la conversión es
+\clase{Isotope::eVToVelocity()} $= c/E_\gamma$ (\archivo{engine/src/isotope.cpp}).
+
+Las constantes están en \archivo{engine/include/moss/constants.hpp} con sus valores CODATA 2018:
+$\hbar = 6{,}582\,119\,569\cdot10^{-16}$\,eV\,s, $c = 299\,792\,458$\,m/s,
+$\hbar c$, $\mu_N$, $k_B$\ldots{} \textbf{No hay unidades naturales en ninguna parte del código:} no
+se usa $\hbar = 1$ ni $h = 1$.
+
+\subsection{Anchura natural \texorpdfstring{$\Gz$}{Γ0} y ensanchamiento}
+
+\paragraph{¿Qué es el ensanchamiento y por qué no va desde la constante de Planck?}
+Sí va desde ella. La línea de un estado excitado de vida media $\tau$ es una lorentziana de anchura
+a media altura (FWHM)
+\begin{equation}
+  \Gz = \frac{\hbar}{\tau}
+  \qquad\Longrightarrow\qquad
+  \Gz^{(v)} = \frac{\hbar}{\tau}\,\frac{c}{E_\gamma}\quad\text{(en mm/s)},
+\end{equation}
+que es el principio de incertidumbre energía–tiempo. Es la línea más estrecha posible: ningún
+absorbente real la tiene más fina. El motor la calcula así en \clase{Isotope::gammaVelocity()}, con
+la vida media de \archivo{data/isotopes.json} y $\hbar$ real.
+
+Para \iso{57}{Fe}: $\tau = 141{,}1$\,ns, así que
+$\Gz = 6{,}582\cdot10^{-16}/1{,}411\cdot10^{-7} = 4{,}665\cdot10^{-9}$\,eV $= 4{,}66$\,neV, y en
+velocidad $\Gz = 4{,}665\cdot10^{-9}/14\,412{,}5 \cdot 2{,}998\cdot10^{11}$\,mm/s $= 0{,}0970$\,mm/s.
+
+El \textbf{ensanchamiento} $b$ es un multiplicador adimensional de $\Gz$: la anchura lorentziana de
+las líneas del absorbente es
+\begin{equation}
+  \Gamma_\text{abs} = b\,\Gz , \qquad b \ge 1 .
+\end{equation}
+$b=1$ es la línea natural; $b>1$ resume lo que ensancha una muestra real (desorden, impurezas,
+relajación, vibraciones del transductor) sin modelarlo. El ensanchamiento \emph{conserva el área} de
+cada línea: una línea más ancha es más baja.
+
+\begin{cuidado}[Por qué el mínimo es 1]
+Antes el control bajaba a 0,1 y el ajuste aceptaba 0,5. Un $b<1$ es una línea más estrecha que la
+que permite el principio de incertidumbre: no es física. Desde esta versión:
+\begin{itemize}
+  \item los deslizadores de «Ensanchamiento» van de 1 a 10 (la etiqueta dice «$\times\,\Gz$»);
+  \item el límite inferior de \clave{broadening} en \texttt{fit}, \texttt{refine} y la sesión del
+    editor es 1 (\archivo{engine\_fit.cpp}, \archivo{engine\_analysis.cpp});
+  \item el editor no deja escribir menos de 1.
+\end{itemize}
+Con datos reales esto sube el $\chi^2$ en algún caso que antes caía en $b<1$: en el refinamiento del
+$\alpha$-Fe de referencia $\chi^2_\nu$ pasa de 0,869 a 0,883. Es el precio de no ajustar una línea
+imposible.
+\end{cuidado}
+
+\paragraph{La anchura que se ve no es $b\,\Gz$.} La medida es la convolución de la línea del
+absorbente con la de la fuente, que es otra lorentziana de anchura $\Gz$ (\clave{source.fwhm} = 1 en
+unidades de $\Gz$). Dos lorentzianas convolucionadas dan una lorentziana con la suma de anchuras:
+\begin{equation}
+  \Gamma_\text{observada} \simeq (b + 1)\,\Gz \quad\text{(absorbente fino)} .
+\end{equation}
+La línea más estrecha que se puede medir en \iso{57}{Fe} es $2\Gz = 0{,}194$\,mm/s. Un absorbente
+grueso ensancha además por saturación (el centro de la línea se satura antes que las alas). Los
+espectros reales de $\alpha$-Fe suelen dar 0,23--0,30\,mm/s.
+
+La interfaz muestra estos números en vivo:
+\begin{itemize}
+  \item «Información» de la simulación: «Anchura natural $\Gz=\hbar/\tau$» (en mm/s y neV) y
+    «Anchura del absorbente $\Gamma$» ($b\,\Gz$);
+  \item el editor, bajo los parámetros: «$\Gamma$ absorbente $= 1{,}50\,\Gz = 0{,}146$\,mm/s
+    ($\Gz=\hbar/\tau = 0{,}0970$\,mm/s; la fuente añade otra $\Gz$)».
+\end{itemize}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Isótopo & $E_\gamma$ (keV) & $\tau$ (ns) & $\Gz$ (neV) & $\Gz$ (mm/s) \\
+\midrule
+\iso{57}{Fe}  & 14,412 & 141,1 & 4,665 & 0,0970 \\
+\iso{119}{Sn} & 23,880 & 25,3  & 26,02 & 0,3266 \\
+\iso{151}{Eu} & 21,541 & 13,85 & 47,52 & 0,6614 \\
+\iso{161}{Dy} & 25,655 & 40,68 & 16,18 & 0,1891 \\
+\iso{121}{Sb} & 37,133 & 4,99  & 131,9 & 1,0649 \\
+\iso{193}{Ir} & 73,041 & 8,598 & 76,55 & 0,3142 \\
+\iso{181}{Ta} & 6,216  & 8728  & 0,0754 & 0,0036 \\
+\bottomrule
+\end{tabular}
+\caption{Anchura natural de algunos isótopos de la biblioteca, calculada con $\hbar$ real.
+  \iso{181}{Ta} tiene una línea 27 veces más estrecha que \iso{57}{Fe}: por eso su caso de
+  validación es «línea estrecha muy gruesa».}
+\end{table}
+
+\subsection{Razón de ensanchamientos}
+\label{sec:razon}
+
+Un solo $b$ da la misma anchura a todas las líneas. En los espectros reales, las líneas exteriores
+de un sextete suelen ser más anchas que las interiores (una distribución de campo hiperfino ensancha
+cada línea en proporción a su sensibilidad al campo), y en un doblete las dos líneas pueden tener
+anchuras distintas (relajación, distribución correlacionada de IS y QS). La \textbf{razón de
+ensanchamientos} $r$ (\clave{broadening\_ratio}, 1 por defecto) lo describe con un solo número:
+\begin{itemize}
+  \item \textbf{Con campo} (sextete y similares): la anchura se interpola de forma lineal en la
+    distancia al centro, $e_k = |x_k - \delta|$. Las líneas más interiores (3 y 4) tienen $b\,\Gz$ y
+    las más exteriores (1 y 6), $r\,b\,\Gz$. Las 2 y 5 quedan en medio, en proporción a su distancia.
+  \item \textbf{Sin campo} (doblete, cuadrupolares de otros espines): se interpola sobre la posición
+    con signo. La línea de menor velocidad tiene $b\,\Gz$ y la de mayor velocidad, $r\,b\,\Gz$.
+  \item Un singlete no tiene razón (no se muestra).
+\end{itemize}
+Factor de cada línea: $w_k = 1 + (r-1)\,(e_k - e_\text{min})/(e_\text{max}-e_\text{min})$. Cada línea
+conserva su área. El código está en \clase{HyperfineParameters::widthFactors}
+(\archivo{engine/src/hyperfine.cpp}) y se aplica en \clase{Transmission::prepare}. Rango en la
+interfaz y en el ajuste: 0,2--5. La validación comprueba que con $r=7$ las líneas 1 y 6 miden
+$7\Gz$, las 3 y 4 no cambian y el área total se conserva.
+
+\subsection{El signo del desdoblamiento cuadrupolar}
+
+\paragraph{¿Por qué el cuadrupolar no es negativo también?} Debe poder serlo, y ahora puede. El
+motor siempre aceptó QS negativo; la interfaz lo limitaba a 0--4\,mm/s. Desde esta versión el control
+va de $-4$ a $+4$\,mm/s y se llama «Cuadrupolar QS $= eQV_{zz}/2$».
+
+QS se define como $\mathrm{QS} = eQV_{zz}/2$, con $V_{zz}$ la componente principal del gradiente de
+campo eléctrico (EFG). Tiene el signo de $V_{zz}$ (con $Q>0$, como en \iso{57}{Fe}). En el estado
+$I=3/2$ desplaza los subniveles $m=\pm3/2$ en $+\mathrm{QS}/2$ y los $m=\pm1/2$ en
+$-\mathrm{QS}/2$ (con $\eta=0$). Lo que se ve del signo depende del experimento:
+\begin{itemize}
+  \item \textbf{Doblete de polvo fino:} las dos líneas tienen la misma área, así que QS y $-$QS dan
+    \emph{exactamente} el mismo espectro. El signo no se puede medir. Por eso el análisis
+    (\boton{Calibrar}, \boton{Identificar}) da $|\mathrm{QS}|$ y deja los dobletes en forma canónica
+    con QS $\ge 0$ (un doblete con QS $<0$ y razón $r$ es el de QS $>0$ y razón $1/r$).
+  \item \textbf{Con textura o monocristal} (sin «Isotrópico», o con A+/A$-\ne1$): la línea
+    $\pm3/2$ es más intensa o más débil según el ángulo $\beta$ entre el eje del EFG y el haz. Saber
+    qué línea es más intensa da el signo.
+  \item \textbf{Con campo magnético} (sextete): el cuadrupolar desplaza las líneas 1 y 6 en un sentido
+    y las 2--5 en el otro. Es el desplazamiento cuadrupolar
+    $2\varepsilon = \mathrm{QS}\,(3\cos^2\theta-1)/2$, con $\theta$ el ángulo entre el campo y el eje
+    del EFG, y tiene signo. En la hematita a temperatura ambiente $2\varepsilon\approx-0{,}2$\,mm/s.
+    Aplicar un campo externo a un polvo paramagnético es el método clásico para medir el signo.
+\end{itemize}
+En la simulación se puede comprobar: con el doblete de polvo, cambiar 0,8 por $-0{,}8$ no cambia
+nada; con 5\,T de campo, sí.
+
+\subsection{Otras convenciones}
+
+\begin{itemize}
+  \item \textbf{Isomer shift (IS, $\delta$):} relativo a la referencia de la biblioteca (el
+    $\alpha$-Fe a temperatura ambiente en \iso{57}{Fe}). La calibración con $\alpha$-Fe fija ese cero.
+  \item \textbf{Ángulos:} en el marco del haz, como en Nexus. $\theta$ es el ángulo del campo con el
+    haz; $\beta$, el del eje principal del EFG con el haz; $\alpha,\beta,\gamma$ son los ángulos de
+    Euler del EFG.
+  \item \textbf{Espesor:} el motor trabaja en nm; la simulación muestra µm y el editor, nm.
+  \item \textbf{Distribuciones:} la interfaz muestra la desviación $\sigma$; el motor guarda la FWHM
+    ($= 2{,}3548\,\sigma$).
+  \item \textbf{Transmisión:} la simulación da la intensidad transmitida absoluta (con la atenuación
+    electrónica $\ee^{-\mu d}$). «Normalizar a 1 fuera de resonancia» la divide por ese fondo.
+\end{itemize}
+
+%======================================================================
+\section{Pestaña «Simulación»}
+\label{sec:simulacion}
+
+Cada control cambia un campo de la petición \texttt{spectrum}; con «Actualización en vivo» el
+espectro se recalcula al moverlo. Hay dos modos de controles:
+\begin{itemize}
+  \item \textbf{Controles de Nexus}: los parámetros del modelo tal cual (campo, IS, QS, ángulos, $f$).
+  \item \textbf{Controles físicos}: magnitudes de laboratorio (temperatura, campo externo, temperatura
+    de Debye\ldots) de las que la interfaz deduce los parámetros del modelo con
+    \archivo{Physics/MossbauerPhysics.cs}. Es la única física que vive en la interfaz, como en el
+    original.
+\end{itemize}
+
+\subsection{Muestra}
+
+\begin{parametros}
+Material & lista & biblioteca & Composición y densidad (de \archivo{data/materials.json}). Fija el
+  isótopo resonante y su abundancia. \tabularnewline
+Isótopo & lista & --- & Isótopo resonante del material. \tabularnewline
+Forma de la muestra & Lámina / Polvo o pastilla & solo físicos & Elige si se da el espesor o la masa.
+  \tabularnewline
+Espesor & \clave{thickness}, µm & 0,1--100 & Espesor geométrico de la lámina (al motor va en nm).
+  \tabularnewline
+Masa de la muestra & mg & 0,1--2000 & Masa del polvo o la pastilla. \tabularnewline
+Diámetro del portamuestras & mm & 1--50 & Diámetro de la zona iluminada (13\,mm por defecto).
+  \tabularnewline
+Ángulo de la muestra & ° & 0--80 & Inclinación respecto al haz: el espesor atravesado es
+  $d/\cos\alpha$. \tabularnewline
+\end{parametros}
+
+\paragraph{Masa y espesor equivalente.} No todas las muestras son láminas: un polvo se pesa y se
+reparte en un portamuestras de diámetro $D$. Lo que importa para la absorción es la densidad
+superficial $m/A$, con $A=\pi(D/2)^2$. La interfaz la pasa a un espesor equivalente con la densidad
+$\rho$ del material:
+\begin{equation}
+  d_\text{eq} = \frac{m}{\rho\,\pi (D/2)^2}.
+\end{equation}
+Ejemplo: 50\,mg de Fe$_2$O$_3$ ($\rho=5{,}25$\,g/cm$^3$) en 13\,mm ($A=1{,}327$\,cm$^2$) son
+37,7\,mg/cm$^2$ y $d_\text{eq} = 71{,}8$\,µm. La sección muestra también los mg del elemento
+resonante por cm$^2$ (26,4\,mg de Fe/cm$^2$ en el ejemplo), que es como se suele dar el espesor de un
+absorbente Mössbauer. Supone un polvo compacto de la densidad del sólido; un polvo suelto con huecos
+tiene la misma $m/A$ y, por tanto, el mismo espectro.
+
+\subsection{Velocidad}
+
+\begin{parametros}
+Mínima, máxima & mm/s & & Intervalo del barrido lineal. \tabularnewline
+Forma de onda & lista & & Lineal (una velocidad por canal), triangular (aceleración constante),
+  sinusoidal o cuadrada. \tabularnewline
+Frecuencia, amplitud & Hz, µm & 1--100, 1--1000 & Movimiento del transductor:
+  $v_\text{max} = k\,f A$, con $k = 8$ (triangular), $2\pi$ (sinusoidal) o 4 (cuadrada), como en el
+  original. \tabularnewline
+Canales & 128--2048 & & Canales del multicanal; triangular y sinusoidal se pliegan en espejo (la
+  mitad de velocidades). \tabularnewline
+\end{parametros}
+
+\subsection{Parámetros hiperfinos (controles de Nexus)}
+
+\begin{parametros}
+Campo magnético & \clave{magnetic\_field}, T & 0--55 & Campo hiperfino efectivo en el núcleo.
+  Desdobla en un sextete (en \iso{57}{Fe}). \tabularnewline
+Campo $\theta$ & °, 0--180 & & Ángulo del campo con el haz; solo sin «Isotrópico». \tabularnewline
+Lamb–Mössbauer $f$ & 0--1 & & Fracción de absorciones sin retroceso. \tabularnewline
+Isomer shift & \clave{isomer}, mm/s & $-1$--2 & Desplazamiento del centro (densidad electrónica en
+  el núcleo). \tabularnewline
+Cuadrupolar QS & \clave{quadrupole}, mm/s & $-4$--4 & $eQV_{zz}/2$, con signo (ver
+  sección~\ref{sec:unidades}). \tabularnewline
+QS $\sigma$ & mm/s, 0--0,5 & & Distribución gaussiana de QS (21 sitios en $\pm3\sigma$).
+  \tabularnewline
+Quadrupole $\alpha,\beta,\gamma$ & ° & & Ángulos de Euler del EFG; solo sin «Isotrópico».
+  \tabularnewline
+Asimetría $\eta$ & 0--1 & & $(V_{xx}-V_{yy})/V_{zz}$. \tabularnewline
+Ensanchamiento & \clave{broadening}, $\times\Gz$ & 1--10 & Anchura de las líneas del absorbente
+  (sección~\ref{sec:unidades}). \tabularnewline
+Isotrópico & casilla & & Polvo: promedio exacto sobre orientaciones. \tabularnewline
+\end{parametros}
+
+\subsection{Controles físicos}
+
+\begin{parametros}
+Temperatura & K, 1--1500 & & Da $f$ y el Doppler de segundo orden (Debye) y el campo interno
+  (Brillouin). \tabularnewline
+Campo externo & T, 0--15 & & Se suma al hiperfino como vector. \tabularnewline
+Ángulo del campo & °, 0--180 & & Del campo externo con el haz. \tabularnewline
+$\theta$ Debye & K & & Temperatura de Debye del material. \tabularnewline
+Spin $S$, T orden, B hf a 0\,K & & & Imanación de campo medio: $B_\text{hf}(T) = B_\text{hf}(0)\,
+  m(T/T_c)$, con $m$ la solución de Brillouin. \tabularnewline
+Orden magnético & lista & & Ferro/ferri o antiferro; por encima de la temperatura de orden, el campo
+  interno es 0. \tabularnewline
+Polvo & casilla & & Orientaciones al azar: áreas 3:2:1 (sextete) y 1:1 (doblete). \tabularnewline
+A2/A3 (sextete) & 0--4 & & Razón de áreas 3:$x$:1. $x = 4\sin^2\theta/(1+\cos^2\theta)$: 0 con el
+  campo a lo largo del haz, 2 en polvo, 4 perpendicular. \tabularnewline
+A+/A$-$ (doblete) & 0,6--3 & & Área de la línea $\pm3/2$ entre la de la $\pm1/2$:
+  $3(1+\cos^2\beta)/(5-3\cos^2\beta)$. \tabularnewline
+Razón de ensanchamientos & \clave{broadening\_ratio} & 0,2--5 & Anchura de las líneas exteriores
+  entre la de las interiores (sección~\ref{sec:razon}). \tabularnewline
+\end{parametros}
+
+Las fórmulas de Debye son
+\[
+f = \exp\!\Big[-\frac{6E_R}{k_B\theta_D}\Big(\tfrac14 + \big(\tfrac{T}{\theta_D}\big)^2
+  \!\!\int_0^{\theta_D/T}\!\!\frac{x\,dx}{\ee^x-1}\Big)\Big],\qquad
+\delta_\text{SOD} = -\frac{9k_B\theta_D}{16Mc}\Big[1 + 8\big(\tfrac{T}{\theta_D}\big)^4
+  \!\!\int_0^{\theta_D/T}\!\!\frac{x^3dx}{\ee^x-1}\Big],
+\]
+con $E_R = E_\gamma^2/2Mc^2$. Están en \clase{MossbauerPhysics} y coinciden con el
+\archivo{FisicaMossbauer.java} original en $3\cdot10^{-13}$.
+
+\subsection{Efectos experimentales y ajuste}
+
+«Simular la medida» convierte el espectro ideal en una medida con cuentas
+(\archivo{Simulation/ExperimentalEffects.cs}, la ventana «Interactive» del original):
+\begin{parametros}
+Cuentas $N_0$ & por canal & $10^3$--$10^6$ & Cuentas fuera de resonancia; fijan el ruido de
+  Poisson. \tabularnewline
+Fondo & cuentas & 0--20\,000 & Fondo no resonante sumado (rayos X, Compton); reduce la profundidad
+  relativa. \tabularnewline
+Ruido instrumental & & 0--0,05 & Ruido gaussiano añadido a la transmisión. \tabularnewline
+Dispersión entre canales & & 0--0,05 & Eficiencia de cada canal: $1+\sigma\,N(0,1)$.
+  \tabularnewline
+Deriva & & 0--0,05 & $1+a\sin(2\pi k/n)$ a lo largo del espectro. \tabularnewline
+No linealidad $c$ & (mm/s)$^{-2}$ & 0--0,002 & $v_\text{real} = v + c\,v^3$. \tabularnewline
+Efecto geométrico $g$ & (mm/s)$^{-2}$ & 0--0,005 & Ángulo sólido: $1 - g\,v_\text{real}^2$.
+  \tabularnewline
+\end{parametros}
+\boton{Realizar ajuste} ajusta IS, B, QS y ensanchamiento con la orden \texttt{fit}; con la medida
+simulada ajusta también el fondo y la curvatura de la línea base.
+
+%======================================================================
+\section{Pestaña «Verificación»}
+\label{sec:verificacion}
+
+\subsection{Calibración y modelo completo}
+
+\begin{enumerate}
+  \item \textbf{Espectro}: archivo de texto con cuentas por canal (una columna) o velocidad y cuentas.
+  \item \textbf{Calibración}: espectro de $\alpha$-Fe del mismo transductor (fija la escala y el cero
+    del IS), archivo \texttt{.cal} de Recoil o velocidad máxima.
+  \item \textbf{Fórmula} (opcional): descarta materiales con otros elementos.
+  \item \boton{Calibrar}: \texttt{analyze} descompone el espectro en singletes, dobletes y sextetes,
+    elige el número de componentes por BIC y lo compara con las huellas de la biblioteca con una
+    prueba $\chi^2$. La tabla muestra las hipótesis.
+  \item \textbf{Modelo completo}: \boton{Refinar} ajusta un candidato con el modelo de transmisión
+    completo (\texttt{refine}); \boton{Comparar} refina varios y los ordena por BIC;
+    \boton{Editar componentes} abre el editor con el candidato refinado.
+\end{enumerate}
+
+\subsection{Libertad total}
+\label{sec:libertad}
+
+Es el camino inverso: el usuario propone las componentes y Moss busca el material.
+\begin{enumerate}
+  \item \boton{Proponer} (necesita un espectro cargado y calibrado) abre el editor sin
+    componentes, sobre el espectro calibrado (\texttt{prepare} y \texttt{session\_open} con
+    \texttt{layers: []}). Si la calibración fija el cero del IS, las velocidades se desplazan para que
+    el IS quede en la escala de la biblioteca. Un espectro sin muestra es una recta: la transmisión
+    vale 1.
+  \item \textbf{Añadir componente}: singlete, doblete, sextete o sus distribuciones, con IS y QS o
+    campo de partida. Cada una va en su propia fase, «propia (n)», de material genérico (Fe$_2$O$_3$
+    para \iso{57}{Fe}, SnO$_2$ para \iso{119}{Sn}), con ensanchamiento 1,5. La primera se escala para
+    que su profundidad sea la de los datos; las siguientes toman la mediana de los espesores.
+  \item \textbf{Editar}: los mismos controles y modos que el editor (sección~\ref{sec:editor}),
+    incluida la razón de ensanchamientos. Los residuos siguen a cada cambio.
+  \item \boton{Ajustar libres}: ajusta los parámetros marcados como «libre», con errores.
+  \item \boton{Identificar}: manda las componentes a la orden \texttt{identify}. El motor construye
+    con ellas el mismo modelo que da la descomposición de \boton{Calibrar} (IS, $|$QS$|$, $2\varepsilon$,
+    $B$, anchuras, fracciones de área) y lo pasa por la misma verificación con las huellas. El
+    resultado es un veredicto (sí, parcial o no), las hipótesis con su probabilidad y confianza y qué
+    componente va a qué sitio de qué material.
+  \item \boton{Guardar ajuste\ldots}: un archivo de texto con una cabecera (espectro, $\chi^2$, línea
+    base, $\Gz$), los parámetros de cada componente con sus errores, las restricciones, el modelo
+    JSON completo y las columnas velocidad, datos, modelo, residuo y cada componente. Funciona
+    también con el editor normal.
+\end{enumerate}
+
+\begin{nota}[Errores en «Identificar»]
+La prueba $\chi^2$ necesita incertidumbres. Se usan las del último \boton{Ajustar libres}; sin ajuste,
+o si son menores, los mínimos de la descomposición: 0,02\,mm/s en IS, 0,03 en QS, 0,3\,T en $B$ y
+0,02\,mm/s o 0,3\,T en las $\sigma$. Las fracciones llevan un 10\,\% + 0,01. Sin
+\boton{Ajustar libres} la identificación es orientativa.
+\end{nota}
+
+\subsection{Residuos}
+
+La gráfica de abajo del panel derecho muestra los residuos normalizados
+\begin{equation}
+  R_i = \frac{N_i - \text{ajuste}_i}{\sigma_i}, \qquad \sigma_i = \sqrt{N_i}\ \text{(Poisson)},
+\end{equation}
+con una línea en 0 y otras dos, discontinuas, en $\pm2\sigma$. El título da $\chi^2_\nu$ y el
+porcentaje de puntos dentro de $\pm2\sigma$. Siguen a lo que se ve arriba, en este orden:
+\begin{itemize}
+  \item editor o propuesta abiertos: los residuos del estado de la sesión, en tiempo real (cada
+    movimiento de un control);
+  \item refinamiento: los del ajuste completo;
+  \item si no, los de la descomposición de \boton{Calibrar}.
+\end{itemize}
+\textbf{Cómo leerlos.} Un ajuste fiel deja residuos sin estructura, $\chi^2_\nu\approx1$ y cerca del
+95\,\% de los puntos dentro de $\pm2\sigma$. Una onda con la forma de una línea indica una línea mal
+puesta o que falta; una forma en «S» en torno a una línea, una posición desplazada; dos picos
+simétricos, una anchura equivocada; una pendiente o curvatura en todo el espectro, la línea base.
+En la prueba con la $\beta$-hematina, un doblete en (0,3; 0,7) da $\chi^2_\nu = 31{,}9$ y 15\,\%
+dentro, y tras \boton{Ajustar libres} con la razón de ensanchamientos libre, 1,088 y 95\,\%.
+
+%======================================================================
+\section{Editor de componentes}
+\label{sec:editor}
+
+Edita un modelo de varias fases (capas) y componentes (sitios) sobre los datos. Tres modos:
+\begin{itemize}
+  \item \textbf{Nexus}: los parámetros del modelo (IS, QS, $\eta$, ensanchamiento, razón, $\sigma$,
+    espesor, campo, $\theta$, $\beta$, $f$).
+  \item \textbf{Físico}: temperatura, campo externo, Debye, orden magnético y razones de áreas, de las
+    que se deducen los anteriores como en la simulación.
+  \item \textbf{Simple}: el «Mod Simple» del original, con campo H, A2/A3 y los acoplamientos
+    $\delta_1$ ($\mathrm{IS}=\overline{\mathrm{IS}}+\delta_1(\mathrm{QS}-\overline{\mathrm{QS}})$) y
+    $\varepsilon_1$ ($\varepsilon=\bar\varepsilon+\varepsilon_1(H-\bar H)$).
+\end{itemize}
+Cada parámetro tiene «libre» (entra en \boton{Ajustar libres}) y puede ligarse a otro como
+$k\,x+c$ («Ligar»). \boton{Restaurar} vuelve al modelo con el que se abrió (en Libertad total, a cero
+componentes). El espesor es de la fase: lo comparten todas sus componentes.
+
+%======================================================================
+\section{Pestaña «Solapamiento»}
+\label{sec:solapamiento}
+
+Combina fases de la simulación (\boton{Añadir al solapamiento}, Ctrl+L) en una muestra de varias
+capas, con fracciones de volumen. Muestra el total, cada fase sola, sus áreas y profundidades, y
+exporta los datos o una imagen. El área total es menor que la suma de las fases solo si hay líneas
+coincidentes en una muestra gruesa (saturación compartida).
+
+%======================================================================
+\section{Organización del código}
+\label{sec:codigo}
+
+\subsection{Capas}
+
+\begin{enumerate}
+  \item \textbf{Motor C++17} (\archivo{engine/}): toda la física. Sin dependencias externas.
+    Biblioteca \archivo{libmossengine} y ejecutable \archivo{moss\_cli}.
+  \item \textbf{Protocolo JSON}: una petición y una respuesta por orden (\archivo{protocolo.md}).
+  \item \textbf{Binding C\#} (\archivo{sim/Moss.Interop}): \clase{MossEngine.Request} y
+    \clase{RequestAsync}; los errores llegan como \clase{MossException}.
+  \item \textbf{Interfaz Avalonia} (\archivo{sim/Moss.App}): view models (CommunityToolkit.Mvvm) y
+    una sola ventana. No reimplementa nada del motor.
+\end{enumerate}
+
+\subsection{Motor}
+
+\begin{longtable}{@{}>{\raggedright}p{4.4cm}>{\raggedright\arraybackslash}p{11.4cm}@{}}
+\toprule
+Archivo & Qué hace \\
+\midrule
+\endhead
+\archivo{constants.hpp} & Constantes CODATA ($\hbar$, $c$, $\mu_N$\ldots). \\
+\archivo{isotope.cpp} & Datos de un isótopo; $\Gz$ (\clase{gammaVelocity}), $\sigma_0$, conversión
+  eV$\leftrightarrow$mm/s. \\
+\archivo{hyperfine.cpp} & Hamiltoniano hiperfino, autoestados, líneas y matrices de polarización;
+  parámetros de un sitio (incluidos \clave{broadening\_ratio} y \clase{widthFactors}). \\
+\archivo{transmission.cpp} & Transmisión de la muestra: anchura de cada línea
+  ($\tfrac12\Gz\cdot b\cdot w_k$), matriz de dispersión, exponencial $2\times2$, convolución con la
+  fuente (directa o FFT). \\
+\archivo{json\_path.cpp} & Lectura de la petición \texttt{spectrum} (valores por defecto). \\
+\archivo{fit.cpp} & Levenberg–Marquardt genérico con límites, covarianza y criterios de parada. \\
+\archivo{engine\_fit.cpp} & La orden \texttt{fit}: rutas JSON libres, límites físicos por defecto. \\
+\archivo{analysis*.cpp} & Calibración, plegado, descomposición, huellas, verificación $\chi^2$. \\
+\archivo{engine\_analysis.cpp} & Órdenes \texttt{prepare}, \texttt{analyze}, \texttt{refine},
+  \texttt{compare} e \texttt{identify}. \\
+\archivo{engine\_session.cpp} & Sesión del editor (\texttt{session\_*}). \\
+\archivo{engine.cpp} & Reparto de órdenes; \texttt{spectrum}. \\
+\archivo{tests/validation.cpp} & 142 comprobaciones (145 con los espectros reales). \\
+\bottomrule
+\end{longtable}
+
+\subsection{Interfaz}
+
+\begin{longtable}{@{}>{\raggedright}p{4.4cm}>{\raggedright\arraybackslash}p{11.4cm}@{}}
+\toprule
+Archivo & Qué hace \\
+\midrule
+\endhead
+\archivo{MainViewModel.cs} & Simulación: muestra (espesor o masa), velocidad, hiperfinos, lecturas
+  ($\Gz$, anchura del absorbente\ldots), petición \texttt{spectrum}, efectos y ajuste. \\
+\archivo{PhysicalControls.cs} & Controles físicos, áreas y anchuras (A2/A3, A+/A$-$, razón de
+  ensanchamientos), datos del isótopo (\clase{IsotopeData.GammaMmS}). \\
+\archivo{MossbauerPhysics.cs} & Debye, Brillouin y razones de áreas. \\
+\archivo{VerificationViewModel.cs} & Verificación: calibrar, refinar, comparar, Libertad total
+  (\clase{ProposeCommand}, \clase{IdentifyCommand}), tabla de identificación y residuos
+  (\clase{CurrentResiduals}). \\
+\archivo{EditorViewModel.cs} & Editor y propuesta: componentes, modos, libres, restricciones,
+  \clase{OpenFree}, \clase{ScaleToData}, \clase{Residuals}, \clase{IdentifyComponents},
+  \clase{ExportText}. \\
+\archivo{OverlapViewModel.cs} & Solapamiento. \\
+\archivo{SessionChannel.cs}, \archivo{SpectrumController.cs} & Peticiones de una en una; la última
+  gana. \\
+\archivo{ExperimentalEffects.cs} & Medida simulada. \\
+\archivo{MainWindow.axaml(.cs)} & La ventana; pasa las series a las gráficas
+  (\clase{UpdateVerifyPlot} pinta también los residuos) y abre los diálogos
+  (\clase{OnSaveFit}). \\
+\archivo{SpectrumView.cs} & Gráfica (líneas, puntos, discontinuas, leyenda, cursor). \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Recorridos por el código}
+\label{sec:flujos}
+
+\subsection{Mover un control de la simulación}
+Control $\to$ \clase{ParameterItem.Changed} $\to$ \clase{MainViewModel.BuildRequest} (en modo físico,
+con los valores de \clase{PhysicalControls}; con masa, el espesor equivalente) $\to$
+\clase{SpectrumController.Submit} $\to$ motor en otro hilo $\to$ \clase{Computed} $\to$
+\clase{MainWindow.UpdatePlot}. Mientras el motor calcula, solo se guarda la última petición.
+
+\subsection{Proponer}
+\clase{VerificationViewModel.Propose}: petición \texttt{prepare} con el espectro y la calibración
+$\to$ velocidades, cuentas y $\sigma$ $\to$ desplazamiento por la referencia del IS $\to$
+\clase{EditorViewModel.OpenFree} $\to$ \texttt{session\_open} con \texttt{layers: []}. Desde ahí, el
+editor funciona igual que siempre: \clase{SessionChannel.Submit} con \texttt{session\_set} en cada
+cambio y \texttt{session\_add}/\texttt{session\_fit} con los botones. Cada respuesta trae
+\texttt{spectrum.residuals}, que \clase{CurrentResiduals} pasa a la gráfica de residuos.
+
+\subsection{Identificar}
+\clase{EditorViewModel.IdentifyComponents} $\to$ una lista
+\texttt{[\{type, isomer, quadrupole, magnetic\_field, sigma\_*, width, fraction\}]}, con
+\texttt{\{value, error\}} si hay errores; \texttt{width} $=(b+1)\Gz$, la anchura observada que da la
+descomposición $\to$ orden \texttt{identify} $\to$ \clase{Engine::commandIdentify} construye el
+modelo de análisis y llama a \clase{verify}, la misma de \texttt{analyze} $\to$ tabla de
+identificación.
+
+\subsection{Dónde está cada fórmula}
+
+\begin{longtable}{@{}>{\raggedright}p{6.4cm}>{\raggedright\arraybackslash}p{9.4cm}@{}}
+\toprule
+Fórmula & Dónde \\
+\midrule
+\endhead
+$\Gz = \hbar c/(\tau E_\gamma)$ & \clase{Isotope::gammaVelocity} \\
+Anchura de cada línea $b\,w_k\Gz$ & \clase{HyperfineParameters::widthFactors},
+  \clase{Transmission::prepare} \\
+Hamiltoniano, $eQV_{zz}=2\,$QS & \archivo{hyperfine.cpp} \\
+Transmisión, $\exp(-F)$, fuente & \archivo{transmission.cpp} \\
+Línea base $B(1+sv+cv^2)[\ldots]$ & \archivo{engine\_fit.cpp} \\
+Límite $b\ge1$, razón 0,2--5 & \archivo{engine\_fit.cpp}, \archivo{engine\_analysis.cpp} \\
+Verificación $\chi^2$ con las huellas & \archivo{analysis.cpp} (\clase{verify}) \\
+Debye, Brillouin, A2/A3, A+/A$-$ & \archivo{MossbauerPhysics.cs} \\
+Espesor equivalente $m/(\rho A)$ & \clase{MainViewModel.ThicknessUm} \\
+$v_\text{max}$ del transductor & \clase{MainViewModel.TransducerVmax} \\
+Escalado de la primera propuesta & \clase{EditorViewModel.ScaleToData} \\
+Medida simulada & \archivo{ExperimentalEffects.cs} \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{Compilación, validación y pruebas}
+\label{sec:pruebas}
+
+\subsection{Compilar y ejecutar}
+\begin{verbatim}
+cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
+cmake --build Moss/engine/build -j
+Moss/engine/build/moss_validation          # 142 comprobaciones, 10-25 s
+MOSS_SPECTRA="$HOME/Documentos/Mössbauer/Espectros Mössbauer Hemozoina" \
+  Moss/engine/build/moss_validation        # 145, con los espectros reales
+cd Moss/sim && dotnet build Moss.App -c Release
+dotnet Moss.App/bin/Release/net8.0/MossSim.dll espectro.txt --alfa-fe calibración.txt
+\end{verbatim}
+\texttt{MOSS\_SPECTRA} es la \emph{carpeta} de los espectros reales, no un interruptor.
+
+\subsection{Qué se comprobó en esta versión}
+\begin{itemize}
+  \item \textbf{Motor}: las 142 (145) comprobaciones. Nuevas: conservación del área con la razón de
+    ensanchamientos (en $\pm200$\,mm/s, para incluir las alas lorentzianas), anchura $7\Gz$ de las
+    líneas 1 y 6 con $r=7$, doblete con $r=1{,}5$, \texttt{identify} reconoce $\alpha$-Fe + hematita y
+    rechaza un doblete imposible.
+  \item \textbf{Interfaz sin ventana}: 40\,mg de Fe$_2$O$_3$ en 13\,mm dan 57,4\,µm; una propuesta
+    con un sextete sobre $\alpha$-Fe ajusta $B = 32{,}946\pm0{,}057$\,T con $\chi^2_\nu = 0{,}944$ e
+    \boton{Identificar} da $\alpha$-Fe al 100\,\%; \boton{Guardar ajuste}; la razón libre se ajusta;
+    \boton{Restaurar} deja cero componentes; hay residuos en la descomposición, el refinamiento y el
+    editor.
+  \item \textbf{Con ventana}: Proponer, añadir un doblete, marcar libres, Ajustar libres e
+    Identificar sobre la $\beta$-hematina (no está en la biblioteca: «ninguno encaja», como debe);
+    controles físicos con masa y razón de ensanchamientos.
+\end{itemize}
+
+\subsection{Probar la interfaz desde un script}
+\begin{itemize}
+  \item Sin ventana: un proyecto de consola que referencia \archivo{Moss.App.csproj} y crea los view
+    models.
+  \item Con ventana (X11): \texttt{xwininfo -root -tree | grep 'Moss — Simulador'},
+    \texttt{import -window <id>} para capturar y \texttt{xdotool mousemove --window <id> X Y click 1}
+    para pulsar (\texttt{click 4}/\texttt{5} desplaza).
+\end{itemize}
+\begin{cuidado}[Cerrar la aplicación]
+\texttt{pkill -f} con un patrón que aparece en el propio comando de la shell mata también a la shell.
+Hay que cerrar la aplicación en una orden aparte:
+\texttt{pgrep -f 'MossSim[.]dll' | xargs -r kill}.
+\end{cuidado}
+
+\end{document}

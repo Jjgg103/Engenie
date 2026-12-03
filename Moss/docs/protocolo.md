@@ -80,7 +80,7 @@ Espectro de transmisión de una muestra de una o varias capas.
 | `per_site` | Si es `true`, devuelve también la curva de cada sitio solo (las componentes del editor): el sitio en su capa con la parte del espesor que le toca por su peso, normalizada a 1 fuera de resonancia. |
 | `constraints` | Restricciones entre parámetros (ver abajo). |
 | `layers[].material` | Nombre de la biblioteca, `{"base": "Fe2O3", "abundance": 0.95, "lamb_moessbauer": 0.7, "density_g_cm3": …}` para cambiar campos de uno de la biblioteca, o un material nuevo `{"composition": [["Fe",2],["O",3]], "density_g_cm3": 5.25, "isotope": "Fe57", "abundance": 0.02, "lamb_moessbauer": 0.79}`. |
-| `layers[].thickness` | Espesor (nm). Las capas se atraviesan en el orden de la lista. |
+| `layers[].thickness` | Espesor (nm). Las capas se atraviesan en el orden de la lista. `layers` puede estar vacía: una muestra sin capas transmite 1 (solo queda la línea base). |
 
 **Sitio hiperfino** (mismos nombres que Nexus; ángulos en grados):
 
@@ -89,10 +89,11 @@ Espectro de transmisión de una muestra de una o varias capas.
 | `weight` | 1 | Peso relativo del sitio en la capa (se normalizan). |
 | `isomer` | 0 | Desplazamiento isomérico (mm/s). |
 | `magnetic_field`, `magnetic_theta`, `magnetic_phi` | 0 | Campo hiperfino (T); θ desde el haz k, φ desde σ en el plano σ–π. |
-| `quadrupole` | 0 | QS = eQV_zz/2 (mm/s) del estado desdoblado (si lo están los dos, el excitado; el fundamental va escalado por Q_g/Q_e). |
+| `quadrupole` | 0 | QS = eQV_zz/2 (mm/s), con signo, del estado desdoblado (si lo están los dos, el excitado; el fundamental va escalado por Q_g/Q_e). En un doblete de polvo QS y −QS dan el mismo espectro; con campo (2ε) o textura, no. |
 | `quadrupole_alpha`, `_beta`, `_gamma` | 0 | Ángulos de Euler ZYZ del EFG respecto a (σ, π, k). |
 | `quadrupole_asymmetry` | 0 | η. |
-| `broadening` | 1 | Anchura lorentziana de las líneas en unidades de Γ; conserva el área. |
+| `broadening` | 1 | Anchura lorentziana de las líneas en unidades de la anchura natural Γ₀ = ħ/τ (ħ CODATA, sin unidades naturales; ⁵⁷Fe: 4,66 neV = 0,0970 mm/s); conserva el área. Lo físico es ≥ 1; el ajuste no baja de 1. La fuente añade otra Γ₀ (`source.fwhm`). |
+| `broadening_ratio` | 1 | Razón de ensanchamientos r (> 0). Cada línea k lleva el factor w = 1 + (r − 1)(e_k − e_min)/(e_max − e_min) en su anchura. Con campo, e_k = \|x_k − IS\|: interiores (3-4) b·Γ₀, exteriores (1-6) r·b·Γ₀. Sin campo, e_k = x_k − IS con signo: la línea de menor velocidad b·Γ₀ y la de mayor r·b·Γ₀. Conserva el área de cada línea. |
 | `isotropic` | false | Polvo: orientaciones al azar en 3D (campo y EFG fijos entre sí). |
 | `lamb_moessbauer` | — | f propio del sitio; si falta, el del material. |
 | `distributions` | [] | `[{"parameter": "magnetic_field", "type": "gaussian", "fwhm": 4, "points": 31}]` (gaussiana como la de Nexus: puntos en ±3σ) o `{"parameter": …, "type": "discrete", "delta": […], "weight": […]}`. Varias distribuciones se combinan (producto). |
@@ -162,7 +163,7 @@ no resonantes, el `background` de Nexus. B se ajusta siempre, salvo con `baselin
 | `data.sigma` | Incertidumbres. Si faltan, Poisson: √max(N, 1). |
 | `parameters[].path` | Ruta al número que se ajusta: `/layers/0/thickness`, `/layers/0/sites/1/quadrupole`, `/layers/0/sites/0/distributions/0/fwhm`, `/source/fwhm`, `/layers/0/material/abundance`. Para ajustar un campo del material, escríbalo como `{"base": "Fe", …}`, no como cadena. Un campo que falta en un sitio toma su valor por defecto. |
 | `parameters[].value` | Valor inicial (si no, el que hay en el modelo). |
-| `parameters[].min`, `max` | Límites. Si faltan, los físicos: `weight`, `thickness`, `density_g_cm3` ≥ 0; `quadrupole_asymmetry`, `lamb_moessbauer`, `abundance` en [0, 1]; `broadening` y `source.fwhm` ≥ 0,5 Γ; la `fwhm` de una distribución ≥ 0. `null` = sin límite. |
+| `parameters[].min`, `max` | Límites. Si faltan, los físicos: `weight`, `thickness`, `density_g_cm3` ≥ 0; `quadrupole_asymmetry`, `lamb_moessbauer`, `abundance` en [0, 1]; `broadening` ≥ 1 Γ₀ (la anchura natural), `broadening_ratio` en [0,2, 5], `source.fwhm` ≥ 0,5 Γ₀; la `fwhm` de una distribución ≥ 0. `null` = sin límite. |
 | `parameters[].step` | Paso de la derivada numérica (por defecto 10⁻³ de max(\|valor\|, escala típica)). |
 | `parameters[].name` | Nombre en la respuesta (por defecto la ruta). |
 | `options.tolerance` | Se para cuando la distancia estimada al mínimo EDM = ½ gᵀA⁻¹g baja de este valor, en unidades de χ² (10⁻⁴: los parámetros quedan a ~0,01σ del óptimo). |
@@ -281,6 +282,32 @@ Refina los `candidates` (3 por defecto) más probables de `model`. Los ordena pr
 componentes explican y después por BIC, y añade a cada uno `probability`, que es exp(−ΔBIC/2)
 normalizada, y `bic_delta`.
 
+#### `identify`
+
+El camino inverso de `analyze`: el usuario da las componentes y el motor busca el material
+(«Identificar» de «Libertad total»). No lleva `spectrum` ni `calibration`; sí `isotope`, `options`
+(`temperature`, `is_reference`, `formula`…) y `fingerprints`, como `analyze`.
+
+```json
+{"command": "identify", "isotope": "Fe57", "options": {"is_reference": 0},
+ "components": [
+   {"type": "sextet", "isomer": {"value": 0.0, "error": 0.002}, "quadrupole": 0.0,
+    "magnetic_field": {"value": 33.0, "error": 0.06}, "width": 0.25, "fraction": 0.4},
+   {"type": "doublet", "isomer": 0.35, "quadrupole": -0.7, "width": 0.3, "fraction": 0.6}]}
+```
+
+| Campo | Significado |
+|-------|-------------|
+| `type` | `singlet`, `doublet`, `sextet`, `doublet_dist`, `sextet_dist`. |
+| `isomer`, `quadrupole`, `magnetic_field` | Número o `{"value", "error"}`. En un sextete `quadrupole` es 2ε. En un doblete se toma \|QS\|. Errores mínimos (si faltan o son menores): 0,02 mm/s en IS, 0,03 en QS, 0,3 T en B. |
+| `sigma_quadrupole`, `sigma_field` | σ de las distribuciones (mínimos 0,02 mm/s y 0,3 T). |
+| `width` | FWHM observada (mm/s): (ensanchamiento + 1)·Γ₀ con la fuente. |
+| `fraction` | Fracción de área; se normalizan. Error 10 % + 0,01 si falta. |
+
+Construye el modelo de la descomposición con esas componentes y llama a la misma verificación que
+`analyze`. Devuelve `verdict` (`si`, `parcial` o `no`), `confidence`, `isotope`, `materials`,
+`discarded_formula`, `fractions` y `hypotheses` (como en `analyze`).
+
 #### `session_load`
 
 Lleva los mismos campos que `refine`. Refina el candidato y abre con él una sesión del editor
@@ -298,13 +325,13 @@ respuesta trae el error y la sesión se queda como estaba.
 
 | Orden | Campos | Qué hace |
 |-------|--------|----------|
-| `session_open` | `model`, `data` (opcional: `counts`, `sigma`), `baseline` (opcional: `counts`, `slope`, `curvature`) | Abre una sesión. Sin `baseline.counts`, se estima por mínimos cuadrados. |
+| `session_open` | `model` (puede tener `layers: []`), `data` (opcional: `counts`, `sigma`), `baseline` (opcional: `counts`, `slope`, `curvature`) | Abre una sesión. Sin `baseline.counts`, se estima por mínimos cuadrados. |
 | `session_state` | — | Devuelve el estado. |
 | `session_set` | `values: {ruta: valor, …}`, `model` (lo sustituye entero; mantiene las restricciones si el nuevo no trae), `baseline` | Mueve controles. Un parámetro restringido no se puede fijar. |
 | `session_constrain` | `constraints` | Sustituye las restricciones (lista vacía: ninguna). |
 | `session_fit` | `parameters`, `baseline` (`fit`, `fit_slope`, `fit_curvature`), `options` (como en `fit`) | Ajusta desde el estado y guarda el resultado. La respuesta trae además `fit` con `converged`, `parameters` (con errores), `constrained`, `correlation`, `warnings`… |
 | `session_add` | `layer` (una capa nueva) o `layer_index` + `site` | Añade una fase o una componente; `added` es su ruta. |
-| `session_remove` | `layer_index`, `site_index` (opcional) | Quita un sitio o una capa. Desaparecen las restricciones que los usaban y las de los posteriores se renumeran. |
+| `session_remove` | `layer_index`, `site_index` (opcional) | Quita un sitio o una capa (también la última: el modelo queda sin capas). Desaparecen las restricciones que los usaban y las de los posteriores se renumeran. |
 | `session_restore` | — | Vuelve al modelo y a la línea base de la apertura, con las restricciones actuales que sigan valiendo. |
 | `session_close` | — | Cierra la sesión. |
 

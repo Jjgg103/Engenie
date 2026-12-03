@@ -113,6 +113,11 @@
               <TextBlock Classes="label" Text="Isótopo" />
               <ComboBox ItemsSource="{Binding Isotopes}" SelectedItem="{Binding SelectedIsotope}" />
               <TextBlock Classes="help" Text="{Binding MaterialInfo}" />
+              <StackPanel IsVisible="{Binding IsPhysical}">
+                <TextBlock Classes="label" Text="Forma de la muestra" />
+                <ComboBox ItemsSource="{Binding SampleForms}" SelectedIndex="{Binding SampleFormIndex}" HorizontalAlignment="Stretch"
+                          ToolTip.Tip="Una lámina se da por su espesor; un polvo o una pastilla, por su masa y el área del portamuestras (espesor equivalente = m / (ρ · área))" />
+              </StackPanel>
               <ItemsControl ItemsSource="{Binding SampleParameters}" />
               <TextBlock Classes="help" Text="{Binding SampleInfo}" />
             </StackPanel>
@@ -150,10 +155,11 @@
 
           <Border Classes="section" IsVisible="{Binding IsPhysical}">
             <StackPanel>
-              <TextBlock Classes="header" Text="Áreas de los picos" />
+              <TextBlock Classes="header" Text="Áreas y anchuras de los picos" />
               <CheckBox Content="Polvo (orientaciones al azar: 3:2:1)" IsChecked="{Binding Physical.PowderChecked}"
                         IsEnabled="{Binding Physical.PowderEnabled}" ToolTip.Tip="{Binding Physical.PowderTip}" />
               <ItemsControl ItemsSource="{Binding Physical.Ratios}" />
+              <ItemsControl ItemsSource="{Binding Physical.Widths}" />
               <TextBlock Classes="help" Text="{Binding Physical.AreasText}"
                          ToolTip.Tip="Razones en el límite de muestra delgada; en una muestra gruesa la saturación las acerca a 1" />
             </StackPanel>
@@ -387,17 +393,39 @@
             </StackPanel>
           </Border>
 
+          <!-- Libertad total: el usuario propone sus propias componentes, las ajusta e identifica -->
+          <Border Classes="section" IsVisible="{Binding HasFile}">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="header" Text="Libertad total" Margin="0,0,0,2" />
+              <Button Content="✎  Proponer" Command="{Binding ProposeCommand}" IsEnabled="{Binding !IsBusy}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      Background="{StaticResource AccentRed}" Foreground="White"
+                      ToolTip.Tip="Abre el espectro calibrado sin ninguna componente: añada las que quiera (singletes, dobletes, sextetes, distribuciones), muévalas y ajústelas por su cuenta. No hace falta «Calibrar» antes" />
+              <Grid ColumnDefinitions="*,8,*">
+                <Button Content="Identificar" Command="{Binding IdentifyCommand}" IsEnabled="{Binding CanIdentify}"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        ToolTip.Tip="Busca en la biblioteca de huellas los materiales a los que corresponden las componentes propuestas (la misma prueba χ² que «Calibrar»)" />
+                <Button Grid.Column="2" Content="Guardar ajuste…" Click="OnSaveFit" IsEnabled="{Binding CanSaveFit}"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        ToolTip.Tip="Guarda las componentes con sus parámetros y errores, y las columnas velocidad, datos, modelo, residuos y cada componente" />
+              </Grid>
+              <TextBlock Classes="help" Margin="0"
+                         Text="Las componentes se editan abajo, como en el editor; los residuos siguen al ajuste mientras se mueven los controles." />
+            </StackPanel>
+          </Border>
+
           <!-- Editor de componentes (EditorComponentes del original) -->
           <StackPanel DataContext="{Binding Editor}" x:DataType="vm:EditorViewModel" IsVisible="{Binding IsOpen}">
             <Border Classes="section">
               <StackPanel>
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Classes="header" Text="Editor de componentes" />
+                  <TextBlock Classes="header" Text="{Binding Title}" />
                   <Button Grid.Column="1" Content="✕" Command="{Binding $parent[ScrollViewer].((vm:VerificationViewModel)DataContext).CloseEditorCommand}"
                           Padding="6,0" VerticalAlignment="Top" ToolTip.Tip="Cierra el editor y vuelve a la descomposición" />
                 </Grid>
                 <TextBlock Text="{Binding Chi2Text}" FontWeight="SemiBold" Margin="0,0,0,6" />
-                <ComboBox ItemsSource="{Binding ComponentItems}" SelectedIndex="{Binding ComponentIndex}" HorizontalAlignment="Stretch">
+                <ComboBox ItemsSource="{Binding ComponentItems}" SelectedIndex="{Binding ComponentIndex}" HorizontalAlignment="Stretch"
+                          IsVisible="{Binding HasComponents}">
                   <ComboBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:EditorComponentItem">
                       <StackPanel Orientation="Horizontal" Spacing="6">
@@ -421,11 +449,14 @@
             <Border Classes="section">
               <StackPanel>
                 <TextBlock Classes="header" Text="Parámetros hiperfinos" />
-                <ItemsControl ItemsSource="{Binding Common}" />
+                <TextBlock Classes="help" Margin="0" Text="Añada una componente en «Añadir componente»."
+                           IsVisible="{Binding !HasComponents}" />
+                <ItemsControl ItemsSource="{Binding Common}" IsVisible="{Binding HasComponents}" />
+                <TextBlock Classes="help" Text="{Binding WidthText}" IsVisible="{Binding HasComponents}" />
               </StackPanel>
             </Border>
 
-            <Border Classes="section" IsVisible="{Binding IsNexusMode}">
+            <Border Classes="section" IsVisible="{Binding ShowNexusSection}">
               <StackPanel>
                 <TextBlock Classes="header" Text="Parámetros del motor" />
                 <ItemsControl ItemsSource="{Binding NexusAngles}" />
@@ -435,7 +466,7 @@
               </StackPanel>
             </Border>
 
-            <Border Classes="section" IsVisible="{Binding IsPhysicalMode}">
+            <Border Classes="section" IsVisible="{Binding ShowPhysicalSection}">
               <StackPanel>
                 <TextBlock Classes="header" Text="Controles físicos" />
                 <TextBlock Classes="help" Margin="0" Text="De la medida (todas las componentes):" />
@@ -459,7 +490,7 @@
               </StackPanel>
             </Border>
 
-            <Border Classes="section" IsVisible="{Binding IsSimpleMode}">
+            <Border Classes="section" IsVisible="{Binding ShowSimpleSection}">
               <StackPanel>
                 <TextBlock Classes="header" Text="Como en Recoil" />
                 <ItemsControl ItemsSource="{Binding SimpleParameters}" />
@@ -468,7 +499,7 @@
               </StackPanel>
             </Border>
 
-            <Border Classes="section" IsVisible="{Binding IsSimpleMode}">
+            <Border Classes="section" IsVisible="{Binding ShowSimpleSection}">
               <StackPanel>
                 <TextBlock Classes="header" Text="Restricciones entre componentes" />
                 <TextBlock Classes="help" Margin="0" Text="Ninguna." IsVisible="{Binding !HasConstraints}" />
@@ -515,8 +546,11 @@
                           ToolTip.Tip="Ajusta los parámetros marcados como «libre» (de todas las componentes) desde los valores actuales, con la escala de cuentas; el resto queda fijo" />
                   <Button Grid.Column="2" Content="⟲  Restaurar" Command="{Binding RestoreCommand}" IsEnabled="{Binding !IsBusy}"
                           HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                          ToolTip.Tip="Vuelve al candidato refinado (sin las componentes añadidas)" />
+                          ToolTip.Tip="{Binding RestoreTip}" />
                 </Grid>
+                <Button Content="💾  Guardar ajuste…" Click="OnSaveFit" Margin="0,6,0,0"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                        ToolTip.Tip="Guarda las componentes con sus parámetros y errores, y las columnas velocidad, datos, modelo, residuos y cada componente" />
                 <TextBlock Classes="help" Text="{Binding FitText}" />
               </StackPanel>
             </Border>
@@ -618,6 +652,9 @@
               <Button Content="Exportar datos…" Click="OnExportOverlap" IsEnabled="{Binding HasResult}" Margin="0,8,0,0"
                       HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                       ToolTip.Tip="Guarda velocidad, total y fases (absolutas y normalizadas) en un archivo de texto" />
+              <Button Content="Guardar imagen…" Click="OnSaveOverlapImage" IsEnabled="{Binding HasResult}" Margin="0,6,0,0"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Guarda la gráfica como imagen PNG, tal como se ve (al doble de resolución)" />
             </StackPanel>
           </Border>
 
@@ -634,13 +671,43 @@
       </Grid>
 
       <!-- Panel derecho de la verificación: ajuste arriba, veredicto y tablas abajo -->
-      <Grid Grid.Column="2" RowDefinitions="3*,4,2*" IsVisible="{Binding IsVerification}">
+      <Grid Grid.Column="2" RowDefinitions="3*,4,1.5*,4,2*" IsVisible="{Binding IsVerification}">
         <ctl:SpectrumView x:Name="VerifyPlot" ClipToBounds="True"
                           EmptyMessage="Cargue un espectro: Archivo → Cargar espectro experimental… (Ctrl+O)" />
         <GridSplitter Grid.Row="1" Background="#0E0E12" ResizeDirection="Rows" />
-        <ScrollViewer Grid.Row="2" Background="{StaticResource PanelBg}">
+        <!-- Residuos del ajuste que se ve (descomposición, refinamiento, editor o propuesta), en tiempo real -->
+        <ctl:SpectrumView Grid.Row="2" x:Name="ResidualPlot" ClipToBounds="True" XLabel="Velocidad (mm/s)" YLabel="(N − ajuste)/σ"
+                          Title="Residuos" EmptyMessage="Sin ajuste: calibre, refine, edite o proponga componentes" />
+        <GridSplitter Grid.Row="3" Background="#0E0E12" ResizeDirection="Rows" />
+        <ScrollViewer Grid.Row="4" Background="{StaticResource PanelBg}">
           <StackPanel Margin="16,10,16,12" DataContext="{Binding Verification}" x:DataType="vm:VerificationViewModel" Spacing="6">
-            <TextBlock Text="Pulse «Calibrar» para descomponer el espectro y buscarlo en la biblioteca."
+            <!-- Identificación de la propuesta (libertad total) -->
+            <StackPanel IsVisible="{Binding HasIdentification}" Spacing="2" Margin="0,0,0,8">
+              <TextBlock Text="{Binding IdentificationTitle}" Foreground="{Binding IdentificationColor}" FontWeight="SemiBold"
+                         FontSize="14" TextWrapping="Wrap" />
+              <TextBlock Classes="help" Text="{Binding IdentificationText}" Margin="0" />
+              <Grid ColumnDefinitions="28,*,64,80,2*" Margin="12,4,12,0" IsVisible="{Binding HasIdentificationRows}">
+                <TextBlock Classes="th" Text="#" />
+                <TextBlock Grid.Column="1" Classes="th" Text="Materiales" />
+                <TextBlock Grid.Column="2" Classes="th" Text="Prob." />
+                <TextBlock Grid.Column="3" Classes="th" Text="Confianza" />
+                <TextBlock Grid.Column="4" Classes="th" Text="Componente → sitio de la huella" />
+              </Grid>
+              <ItemsControl ItemsSource="{Binding Identifications}" Margin="12,0,12,0">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:IdentificationRow">
+                    <Grid ColumnDefinitions="28,*,64,80,2*" Margin="0,3">
+                      <TextBlock Classes="td" Text="{Binding Number}" />
+                      <TextBlock Grid.Column="1" Classes="td" Text="{Binding Materials}" />
+                      <TextBlock Grid.Column="2" Classes="td" Text="{Binding Probability}" />
+                      <TextBlock Grid.Column="3" Classes="td" Text="{Binding Confidence}" />
+                      <TextBlock Grid.Column="4" Classes="td" Text="{Binding Assignment}" TextWrapping="Wrap" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+            <TextBlock Text="Pulse «Calibrar» para descomponer el espectro y buscarlo en la biblioteca, o «Proponer» para ajustarlo con sus propias componentes."
                        Classes="help" IsVisible="{Binding !HasAnalysis}" />
             <TextBlock Text="{Binding Verdict}" Foreground="{Binding VerdictColor}" FontWeight="SemiBold" FontSize="14"
                        TextWrapping="Wrap" />

@@ -71,6 +71,43 @@ public partial class MainWindow : Window
         VerifyPlot.XLabel = xLabel;
         VerifyPlot.YLabel = yLabel;
         VerifyPlot.Series = series;
+        var (residuals, rTitle) = _vm.Verification.CurrentResiduals();
+        ResidualPlot.Title = rTitle;
+        ResidualPlot.XLabel = xLabel;
+        ResidualPlot.Series = residuals;
+    }
+
+    /// <summary>«Guardar ajuste…»: el del editor o el de la propuesta (libertad total), como texto.</summary>
+    private async void OnSaveFit(object? sender, RoutedEventArgs e)
+    {
+        var v = _vm?.Verification;
+        string source = v?.File is { } f ? Path.GetFileName(f.Path) : "";
+        string? text = v?.Editor.ExportText(source);
+        if (text == null)
+        {
+            await Message("Guardar ajuste", "No hay ajuste abierto: pulse «Proponer» o «Editar componentes».");
+            return;
+        }
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Guardar el ajuste",
+            SuggestedFileName = Path.GetFileNameWithoutExtension(source) + (v!.Editor.IsFreeMode ? "_propuesta" : "_ajuste") + ".txt",
+            DefaultExtension = "txt",
+            FileTypeChoices = new[] { new FilePickerFileType("Texto") { Patterns = new[] { "*.txt", "*.dat" } } },
+            SuggestedStartLocation = _lastFolder,
+        });
+        if (file == null) return;
+        try
+        {
+            await using var stream = await file.OpenWriteAsync();
+            await using var writer = new StreamWriter(stream);
+            await writer.WriteAsync(text);
+            _vm!.StatusText = "Ajuste guardado en " + (file.TryGetLocalPath() ?? file.Name);
+        }
+        catch (Exception ex)
+        {
+            await Message("Guardar ajuste", "No se pudo guardar: " + ex.Message);
+        }
     }
 
     private void UpdateOverlapPlot()
@@ -101,6 +138,46 @@ public partial class MainWindow : Window
         await using var writer = new StreamWriter(stream);
         await writer.WriteAsync(text);
         _vm!.StatusText = "Solapamiento guardado en " + (file.TryGetLocalPath() ?? file.Name);
+    }
+
+    private async void OnSaveOverlapImage(object? sender, RoutedEventArgs e)
+    {
+        if (_vm?.Overlap.HasResult != true) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Guardar la gráfica del solapamiento",
+            SuggestedFileName = "solapamiento.png",
+            DefaultExtension = "png",
+            FileTypeChoices = new[] { new FilePickerFileType("Imagen PNG") { Patterns = new[] { "*.png" } } },
+        });
+        if (file == null) return;
+        try
+        {
+            await using var stream = await file.OpenWriteAsync();
+            SavePng(OverlapPlot, stream);
+            _vm.StatusText = "Imagen guardada en " + (file.TryGetLocalPath() ?? file.Name);
+        }
+        catch (Exception ex)
+        {
+            await Message("Guardar imagen", "No se pudo guardar: " + ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// La gráfica tal como se ve, al doble de resolución, como PNG. Se dibuja a 96 ppp con una
+    /// escala explícita: con un RenderTargetBitmap a 192 ppp, Avalonia 11.3 aplica la escala dos
+    /// veces tras cerrar un PushClip y lo que va después (la leyenda) sale fuera de la imagen.
+    /// </summary>
+    public static void SavePng(Control control, Stream stream, double scale = 2)
+    {
+        var size = control.Bounds.Size;
+        var pixels = new Avalonia.PixelSize(Math.Max(1, (int)Math.Ceiling(size.Width * scale)),
+                                            Math.Max(1, (int)Math.Ceiling(size.Height * scale)));
+        using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(pixels);
+        using (var ctx = bitmap.CreateDrawingContext())
+        using (ctx.PushTransform(Avalonia.Matrix.CreateScale(scale, scale)))
+            control.Render(ctx);
+        bitmap.Save(stream);
     }
 
     // ───── Verificación ─────

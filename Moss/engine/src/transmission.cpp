@@ -55,9 +55,13 @@ PreparedLayer TransmissionCalculator::prepare(const Layer& layer) const {
         const double siteWeight = s.weight / totalWeight * *f;
         meanLamb += s.weight / totalWeight * *f;
         for (const auto& [w, p] : s.expand()) {
-            for (const auto& line : lines_.lines(p, s.isotropic)) {
+            const std::vector<AbsorptionLine> lines = lines_.lines(p, s.isotropic);
+            const std::vector<double> factor = s.widthFactors(p, lines);
+            for (size_t k = 0; k < lines.size(); ++k) {
+                const auto& line = lines[k];
                 // (iΓ/2)/(x − x₀ + iΓ'/2): la anchura crece con broadening pero el área se conserva
-                out.lines.push_back({line.position, halfGamma * s.broadening, line.weight * (interference * (siteWeight * w * halfGamma))});
+                out.lines.push_back({line.position, halfGamma * s.broadening * factor[k],
+                                     line.weight * (interference * (siteWeight * w * halfGamma))});
             }
         }
     }
