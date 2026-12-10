@@ -857,6 +857,75 @@ void testTemperatureScan(const Engine& engine) {
 
 } // namespace
 
+// Anchuras y áreas por nivel de líneas (line_widths, line_areas) y el área fijada (target_area)
+void testLinesAndArea(const Engine& engine) {
+    std::puts("-- Anchuras y áreas por par de líneas, área fijada");
+    auto spectrum = [&](const std::string& site, const std::string& extra = "", double thickness = 2000,
+                        const char* range = R"("min":-10,"max":10,"channels":1024)") {
+        return engine.handle(Json::parse(R"({"command":"spectrum","isotope":"Fe57","velocity":{)" + std::string(range) + "}," +
+                                         extra + R"("layers":[{"material":"Fe2O3","thickness":)" +
+                                         Json(thickness).dump() + R"(,"sites":[)" + site + "]}]}"));
+    };
+    const std::string doublet = R"("quadrupole":0.8,"isomer":0.3,"quadrupole_beta":40)";
+    checkAbs("Doblete: line_widths [1, 2] = broadening_ratio 2",
+             maxDifference(spectrum("{" + doublet + R"(,"line_widths":[1,2]})"), spectrum("{" + doublet + R"(,"broadening_ratio":2})")), 0, 1e-14);
+    checkAbs("Singlete: line_widths [1.7] = broadening 1.7",
+             maxDifference(spectrum(R"({"isomer":0.2,"line_widths":[1.7]})"), spectrum(R"({"isomer":0.2,"broadening":1.7})")), 0, 1e-14);
+    const std::string sextet = R"("magnetic_field":51.7,"quadrupole":-0.2,"isomer":0.38,"isotropic":true)";
+    check(maxDifference(spectrum("{" + sextet + R"(,"line_widths":[1,1,1],"line_areas":[1,1,1]})"), spectrum("{" + sextet + "}")) == 0.0,
+          "Sextete: factores 1 = sin factores");
+    // Con θ = 0 las líneas 2 y 5 no existen: los dos pares que quedan toman el primer y el último valor
+    const std::string axial = R"("magnetic_field":51.7,"isomer":0.38,"magnetic_theta":0)";
+    checkAbs("Sextete sin 2-5: line_widths [r, x, 1] = broadening_ratio r",
+             maxDifference(spectrum("{" + axial + R"(,"line_widths":[1.8,5,1]})"), spectrum("{" + axial + R"(,"broadening_ratio":1.8})")), 0, 1e-14);
+
+    // A1/A3 = 1,5 en el límite delgado: la absorción es lineal en el área de cada línea. Las áreas
+    // del polvo son 3 : 2 : 1 por par; [1, 0, 0] deja solo 1-6 con todo el área (el doble de la suya)
+    // y [0.5, 1, 1] multiplica todo por 4/3 (6/4,5), así que half = 4/3·base − 1/3·outer.
+    const char* fine = R"("min":-9,"max":9,"channels":2048)";
+    const std::string thin = R"("magnetic_field":33,"isotropic":true)";
+    auto absorbed = [&](const std::string& extra) {
+        const Json r = spectrum("{" + thin + extra + "}", "", 1, fine);
+        const double base = std::exp(-r["result"]["layer_info"][0]["electronic_thickness"].asNumber());
+        std::vector<double> a = r["result"]["intensity"].asNumbers();
+        for (double& x : a) x = 1.0 - x / base;
+        return a;
+    };
+    const auto base = absorbed(""), outer = absorbed(R"(,"line_areas":[1,0,0])"), half = absorbed(R"(,"line_areas":[0.5,1,1])");
+    double worst = 0, peak = 0;
+    for (size_t k = 0; k < base.size(); ++k) {
+        worst = std::max(worst, std::fabs(half[k] - (4.0 / 3.0 * base[k] - outer[k] / 3.0)));
+        peak = std::max(peak, base[k]);
+    }
+    checkAbs("line_areas [0.5, 1, 1] (A1/A3 = 1,5): combinación de los pares", worst / peak, 0, 1e-5);
+    // En ±100 mm/s, para que las colas que quedan fuera (más en las líneas exteriores) no cuenten
+    const char* wide = R"("min":-100,"max":100,"channels":16384)";
+    checkAbs("line_areas: el área total del sitio no cambia (delgado)",
+             spectrum("{" + thin + R"(,"line_areas":[0.5,1,1]})", "", 1, wide)["result"]["area"].asNumber() /
+             spectrum("{" + thin + "}", "", 1, wide)["result"]["area"].asNumber(), 1.0, 1e-4);
+
+    // Área fijada: el factor del espesor da el área pedida y el espectro es el de ese espesor
+    const Json fixed = spectrum("{" + sextet + "}", R"("target_area":0.6,)");
+    const double scale = fixed["result"]["thickness_scale"].asNumber();
+    checkAbs("target_area: área obtenida (mm/s)", fixed["result"]["area"].asNumber(), 0.6, 1e-8);
+    checkAbs("target_area: = el espectro con espesor × thickness_scale",
+             maxDifference(fixed, spectrum("{" + sextet + "}", "", 2000 * scale)), 0, 1e-12);
+    const Json saturated = spectrum("{" + sextet + "}", R"("target_area":3,)");
+    checkAbs("target_area en una muestra saturada (3 mm/s)", saturated["result"]["area"].asNumber(), 3.0, 3e-9);
+
+    auto fails = [&](const Json& r, const char* text, const std::string& name) {
+        check(!r["ok"].asBool() && r["error"].asString().find(text) != std::string::npos, name);
+    };
+    fails(spectrum("{" + sextet + "}", R"("target_area":40,)"), "no se alcanza", "target_area mayor que el intervalo: error");
+    fails(spectrum("{" + sextet + "}", R"("target_area":0,)"), "positiva", "target_area 0: error");
+    fails(spectrum("{" + sextet + R"(,"line_areas":[1,-1]})"), "negativos", "line_areas negativo: error");
+    fails(spectrum("{" + sextet + R"(,"line_areas":[0,0]})"), "ceros", "line_areas todo ceros: error");
+    fails(spectrum("{" + sextet + R"(,"line_widths":[1,0]})"), "positivos", "line_widths 0: error");
+    fails(engine.handle(Json::parse(R"({"command":"temperature_scan","isotope":"Fe57","temperature":[100,200],"target_area":1,
+        "velocity":{"min":-10,"max":10,"channels":256},"layers":[{"material":"Fe","thickness":1000,"sites":[{"magnetic_field":33}]}]})")),
+          "target_area", "temperature_scan con target_area: error");
+}
+
 int main() {
     check(std::string(moss_version()) == Engine::version(), "versión de la API");
     testNumerics();
@@ -868,6 +937,7 @@ int main() {
     testAnalysis(engine);
     testWidthsAndIdentify(engine);
     testTemperatureScan(engine);
+    testLinesAndArea(engine);
     std::printf("\n%d correctas, %d fallidas\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

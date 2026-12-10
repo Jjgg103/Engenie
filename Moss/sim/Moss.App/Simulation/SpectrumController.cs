@@ -12,7 +12,8 @@ public sealed record SpectrumResult(
     double[] Velocity, double[] Intensity,
     double[]? ChannelVelocity, double[]? ChannelIntensity,
     double OffResonance, double EffectiveThickness, int Lines,
-    double EngineMs, long Sequence, long SubmittedTicks);
+    double EngineMs, long Sequence, long SubmittedTicks,
+    double Area = double.NaN, double? ThicknessScale = null);
 
 /// <summary>
 /// Cálculo del espectro en vivo. Cada cambio de un control envía la petición completa con
@@ -106,7 +107,10 @@ public sealed class SpectrumController : IDisposable
             teff = info[0]!["effective_thickness"]?.GetValue<double>() ?? 0;
             lines = info[0]!["lines"]?.GetValue<int>() ?? 0;
         }
-        return new SpectrumResult(request, v, y, cv, cy, off, teff, lines, ms, seq, ticks);
+        // Área ∫(1 − I/I∞) dv y, con target_area, el factor del espesor que la da
+        double area = r["area"]?.GetValue<double>() ?? double.NaN;
+        double? scale = r["thickness_scale"]?.GetValue<double>();
+        return new SpectrumResult(request, v, y, cv, cy, off, teff, lines, ms, seq, ticks, area, scale);
     }
 
     public void Dispose()

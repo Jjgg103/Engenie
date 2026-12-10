@@ -157,8 +157,16 @@
           <Border Classes="section" IsVisible="{Binding IsPhysical}">
             <StackPanel>
               <TextBlock Classes="header" Text="Áreas y anchuras de los picos" />
-              <CheckBox Content="Polvo (orientaciones al azar: 3:2:1)" IsChecked="{Binding Physical.PowderChecked}"
-                        IsEnabled="{Binding Physical.PowderEnabled}" ToolTip.Tip="{Binding Physical.PowderTip}" />
+              <!-- Los controles se adaptan a la forma que dan los parámetros: singlete, doblete o sextete -->
+              <TextBlock Classes="help" Text="{Binding Physical.ShapeText}" Margin="0,0,0,2"
+                         ToolTip.Tip="Con campo en el núcleo, sextete; sin campo y con QS, doblete; si no, singlete. Los controles de áreas y anchuras cambian con la forma, y cada forma guarda los suyos." />
+              <CheckBox Content="Fijar el área bajo la curva" IsChecked="{Binding Physical.FixArea}"
+                        ToolTip.Tip="El espesor de la muestra se ajusta para que el área de absorción sea la pedida" />
+              <ContentControl Content="{Binding Physical.AreaTarget}" />
+              <TextBlock Classes="help" Text="{Binding Physical.AreaText}" />
+              <CheckBox Content="{Binding Physical.PowderLabel}" IsChecked="{Binding Physical.PowderChecked}"
+                        IsVisible="{Binding Physical.HasOrientation}"
+                        IsEnabled="{Binding Physical.PowderEnabled}" ToolTip.Tip="{Binding Physical.PowderTip}" Margin="0,6,0,0" />
               <ItemsControl ItemsSource="{Binding Physical.Ratios}" />
               <ItemsControl ItemsSource="{Binding Physical.Widths}" />
               <TextBlock Classes="help" Text="{Binding Physical.AreasText}"

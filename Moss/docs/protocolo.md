@@ -89,6 +89,7 @@ Espectro de transmisión de una muestra de una o varias capas.
 | `per_layer` | Si es `true`, devuelve también el espectro de cada capa sola (solapamiento de fases). |
 | `per_site` | Si es `true`, devuelve también la curva de cada sitio solo (las componentes del editor): el sitio en su capa con la parte del espesor que le toca por su peso, normalizada a 1 fuera de resonancia. |
 | `constraints` | Restricciones entre parámetros (ver abajo). |
+| `target_area` | Área de absorción pedida (mm/s, > 0). El espesor de todas las capas se multiplica por un mismo factor para que el área ∫(1 − I/I∞) dv del espectro devuelto (en su intervalo de velocidad) sea esta; la respuesta trae el factor en `thickness_scale`. El área crece con el espesor (lineal en una muestra delgada, más despacio con la saturación): secante en escala logarítmica con la solución acotada, hasta 10⁻⁹ relativo; unos 6 espectros. No puede pasar de la anchura del intervalo: un área que no se alcanza, o que haría la muestra opaca, es un error. |
 | `layers[].material` | Nombre de la biblioteca, `{"base": "Fe2O3", "abundance": 0.95, "lamb_moessbauer": 0.7, "density_g_cm3": …}` para cambiar campos de uno de la biblioteca, o un material nuevo `{"composition": [["Fe",2],["O",3]], "density_g_cm3": 5.25, "isotope": "Fe57", "abundance": 0.02, "lamb_moessbauer": 0.79}`. |
 | `layers[].thickness` | Espesor (nm). Las capas se atraviesan en el orden de la lista. `layers` puede estar vacía: una muestra sin capas transmite 1 (solo queda la línea base). |
 
@@ -104,6 +105,8 @@ Espectro de transmisión de una muestra de una o varias capas.
 | `quadrupole_asymmetry` | 0 | η. |
 | `broadening` | 1 | Anchura lorentziana de las líneas en unidades de la anchura natural Γ₀ = ħ/τ (ħ CODATA, sin unidades naturales; ⁵⁷Fe: 4,66 neV = 0,0970 mm/s); conserva el área. Lo físico es ≥ 1; el ajuste no baja de 1. La fuente añade otra Γ₀ (`source.fwhm`). |
 | `broadening_ratio` | 1 | Razón de ensanchamientos r (> 0). Cada línea k lleva el factor w = 1 + (r − 1)(e_k − e_min)/(e_max − e_min) en su anchura. Con campo, e_k = \|x_k − IS\|: interiores (3-4) b·Γ₀, exteriores (1-6) r·b·Γ₀. Sin campo, e_k = x_k − IS con signo: la línea de menor velocidad b·Γ₀ y la de mayor r·b·Γ₀. Conserva el área de cada línea. |
+| `line_widths` | [] | Factor de anchura por nivel de líneas (> 0), que multiplica `broadening` (y `broadening_ratio`); conserva el área de cada línea. Un **nivel** son las líneas que caen en la misma posición (±10⁻⁶ mm/s); las de peso despreciable (< 10⁻⁶ de la mayor, como las Δm = ±2 que deja la mezcla M1/E2 del ⁵⁷Fe) no forman nivel y toman el factor de la línea con peso más cercana. Con campo, los niveles son pares contados desde fuera: en el sextete `[Γ₁₆, Γ₂₅, Γ₃₄]` (relativos). Sin campo, las posiciones en orden de velocidad: en el doblete `[Γ−, Γ+]`. Con un solo valor, todas las líneas. Si hay más o menos niveles que valores, se interpolan linealmente de fuera adentro (o de menor a mayor velocidad): con θ = 0 faltan las líneas 2-5 y los pares 1-6 y 3-4 toman el primer y el último valor. |
+| `line_areas` | [] | Factor de área por nivel (≥ 0, no todos 0), con los mismos niveles que `line_widths`. Se renormalizan para que el área total del sitio no cambie: solo la reparten entre las líneas. En el sextete de un núcleo 1/2 → 3/2, A1/A3 = R en una muestra delgada con `[R/3, 1, 1]`. |
 | `isotropic` | false | Polvo: orientaciones al azar en 3D (campo y EFG fijos entre sí). |
 | `lamb_moessbauer` | — | f propio del sitio; si falta, el del material. |
 | `distributions` | [] | `[{"parameter": "magnetic_field", "type": "gaussian", "fwhm": 4, "points": 31}]` (gaussiana como la de Nexus: puntos en ±3σ) o `{"parameter": …, "type": "discrete", "delta": […], "weight": […]}`. Varias distribuciones se combinan (producto). |
@@ -130,6 +133,8 @@ otro, de modo que no hay cadenas ni ciclos, y tampoco se puede dejar libre en un
  "velocity": [...], "intensity": [...],          // espectro (plegado si la onda se pliega)
  "channels": {"velocity": [...], "intensity": [...]},   // solo triangular/sinusoidal: sin plegar
  "layer_info": [{"effective_thickness": 1.06, "electronic_thickness": 0.149, "lines": 6}],
+ "area": 0.52,                                   // ∫(1 − I/I∞) dv (mm/s), con I∞ = e^(−Σ electronic_thickness)
+ "thickness_scale": 3.71,                        // solo con target_area: factor aplicado a los espesores
  "layers": [{"velocity": [...], "intensity": [...]}, ...]}   // solo con per_layer
 ```
 
@@ -151,7 +156,8 @@ física de los controles físicos de la interfaz, aplicada en el motor a cada te
   y no es un antiferromagnético ordenado), el sitio deja de ser polvo y θ es `external_theta`.
 
 Todo lo demás es una petición `spectrum` (velocidad, fuente, capas, sitios, distribuciones,
-restricciones). Las temperaturas se calculan en paralelo.
+restricciones). Las temperaturas se calculan en paralelo. No admite `target_area`: el espesor es
+el mismo a todas las temperaturas (se puede obtener antes con un `spectrum` y su `thickness_scale`).
 
 ```json
 {"command": "temperature_scan",

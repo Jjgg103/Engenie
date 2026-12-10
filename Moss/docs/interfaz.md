@@ -37,8 +37,19 @@ dotnet Moss.App/bin/Release/net8.0/MossSim.dll --bench resultado.txt            
 
 `--bench` arrastra un deslizador por programa a 120 cambios/s en cinco casos y escribe, por caso,
 espectros/s, tiempo del motor, tiempo de dibujo, latencia del control a la pantalla y peticiones
-descartadas. Resultado de referencia (12 núcleos): ~56 espectros/s (limitado por el refresco de la
-pantalla), motor 6 ms (10 ms con QS σ, 21 sitios), dibujo < 1 ms, latencia mediana 9–22 ms.
+descartadas. Resultado de referencia (12 núcleos, 4 s por caso, medido el 2026-12-09):
+
+| Caso | Espectros/s | Motor (ms) | Dibujo (ms) | Latencia mediana / p95 (ms) | Descartados |
+|------|-------------|------------|-------------|-----------------------------|-------------|
+| Fe2O3 doblete, 512 canales, arrastrando QS | 55 | 6,1 | 1,66 | 15,1 / 25,9 | 13 |
+| Fe2O3 sextete, 512 canales, arrastrando B | 56 | 5,6 | 1,22 | 14,3 / 19,5 | 3 |
+| Sextete orientado, arrastrando θ | 54 | 6,0 | 1,06 | 12,8 / 21,6 | 13 |
+| Doblete con QS σ = 0,2 (21 puntos), arrastrando QS | 55 | 10,8 | 1,05 | 21,1 / 29,6 | 124 |
+| Sextete, 2048 canales triangular, arrastrando IS | 56 | 6,3 | 1,31 | 15,2 / 17,7 | 2 |
+
+Los espectros/s están limitados por el refresco de la pantalla. Los cambios descartados son los que
+llegan mientras el motor calcula (solo se hace el último): más en el caso con QS σ, que tarda el
+doble. La medida anterior daba dibujo < 1 ms y latencia mediana 9–22 ms.
 
 ## Organización
 
@@ -48,15 +59,15 @@ pantalla), motor 6 ms (10 ms con QS σ, 21 sitios), dibujo < 1 ms, latencia medi
 | `Views/MainWindow.axaml(.cs)` | La ventana: menú, pestañas «Simulación / Verificación», los dos paneles izquierdos y los dos derechos (visibles según `IsSimulation` / `IsVerification`). El código detrás pasa las series a las gráficas y abre diálogos y selectores de archivo. |
 | `Views/Benchmark.cs` | El modo `--bench`. |
 | `ViewModels/MainViewModel.cs` | Simulación: biblioteca (`list`), muestra, velocidad, hiperfinos, modo de controles (Nexus o físicos), petición `spectrum`, lecturas y exportación. Crea el motor y el `VerificationViewModel`. |
-| `ViewModels/ParameterItem.cs` | Un parámetro continuo: deslizador más casilla numérica (`BoxValue` en `decimal`), `IsVisible`, `IsEnabled` y el evento `Changed`. La plantilla está en `MainWindow.axaml` (`Window.DataTemplates`). |
-| `ViewModels/PhysicalControls.cs` | Controles físicos, port de `ControlesFisicos.java`: entorno, cristal, áreas de los picos y su sincronización (A2/A3 ligado al ángulo del campo externo cuando orienta la muestra). |
+| `ViewModels/ParameterItem.cs` | Un parámetro continuo: deslizador más casilla numérica (`BoxValue` en `decimal`), `IsVisible`, `IsEnabled` y el evento `Changed`. `SetRange` cambia el intervalo, el paso y el valor por defecto (los anchos en mm/s dependen de la Γ₀ del isótopo). La plantilla está en `MainWindow.axaml` (`Window.DataTemplates`). |
+| `ViewModels/PhysicalControls.cs` | Controles físicos, port de `ControlesFisicos.java`: entorno, cristal, áreas de los picos y su sincronización (A2/A3 ligado al ángulo del campo externo cuando orienta la muestra). La forma (`Shape`: singlete, doblete o sextete, con `SetQuadrupole` desde los hiperfinos) decide qué controles de áreas y anchuras se ven; `ReferenceBroadening`, `LineWidths()` y `LineAreas()` los pasan al sitio, y `FixArea`/`AreaTarget` fijan el área bajo la curva. |
 | `Physics/MossbauerPhysics.cs` | Port de `FisicaMossbauer.java`: Debye (f y Doppler de 2º orden), Brillouin y razones de áreas. |
 | `ViewModels/VerificationViewModel.cs` | Verificación, port de `VentanaEspectroCargado` y `PanelDatosExperimentales`: petición común de `analyze`, `refine` y `compare`, filas de las tablas, veredicto, detalle, refinamiento, comparación y «Añadir a la biblioteca». «Guardar huella…» del editor: `PendingEditorFingerprint()` (sitios, áreas y, en `Problem`, por qué no se puede) y `SaveEditorFingerprint()`; las dos comparten `SiteText()` y `AppendFingerprint()`. Abre y cierra el editor (`EditCommand`, `Editor.Close()` al cargar, calibrar, refinar, comparar o elegir otro candidato). «Libertad total»: `ProposeCommand`, `IdentifyCommand` (tabla `Identifications`) y los residuos de la gráfica de abajo (`CurrentResiduals`). |
 | `ViewModels/EditorViewModel.cs` | Editor de componentes, port de `EditorComponentes.java` sobre `session_*`: componentes, modos Nexus / Físico / Simple, «libre», «Ajustar libres», «Restaurar», restricciones («Ligar»), añadir y quitar componentes, y su gráfica. También la propuesta de «Libertad total» (`OpenFree`, `IsFreeMode`, `ScaleToData`), los errores del último ajuste (`_errors`), `Residuals()`, `IdentifyComponents()` (también para «Guardar huella…», con `ComponentLabels()` y `MeasurementTemperature`) y `ExportText()` («Guardar ajuste…»). |
 | `ViewModels/EditorParameter.cs` | Una fila del editor: deslizador con el intervalo alrededor del valor (`Show`), casilla que amplía el intervalo si se escribe fuera, «libre» y «ligado». Plantilla en `MainWindow.axaml`. |
 | `ViewModels/OverlapViewModel.cs` | Solapamiento de fases, port de `VentanaSolapamiento`: `OverlapPhase` (la petición de la simulación al pulsar «Añadir al solapamiento»), fracciones, espesor total, intervalo, una petición `spectrum` con `per_layer`, tabla de áreas y profundidades, vistas y exportación. |
 | `Simulation/SessionChannel.cs` | Peticiones a la sesión, de una en una: `Submit` (`session_set`, la última gana) y `RunAsync` (ajustar, añadir, ligar…, después del cambio pendiente). |
-| `Simulation/SpectrumController.cs` | Cálculo en vivo: un cálculo a la vez en otro hilo; si llegan peticiones mientras calcula, solo se hace la última. Avisa en el hilo de la interfaz. |
+| `Simulation/SpectrumController.cs` | Cálculo en vivo: un cálculo a la vez en otro hilo; si llegan peticiones mientras calcula, solo se hace la última. Avisa en el hilo de la interfaz. `SpectrumResult` lleva también el área y, con el área fijada, `ThicknessScale`. |
 | `Simulation/ExperimentalEffects.cs` | Efectos experimentales de la ventana «Interactive» (`calcular_espectro`): no linealidad, eficiencia por canal, deriva, efecto geométrico, cuentas de Poisson (PTRS) con fondo y ruido instrumental, con semilla fija. Los usa `MainViewModel.Displayed()` para la gráfica y para «Guardar espectro simulado». |
 | `Simulation/SpectrumFile.cs` | Lectura de espectros de texto como el original (una columna por canal o velocidad y cuentas; ignora cabeceras). |
 | `Controls/SpectrumView.cs` | Gráfica dibujada con `DrawingContext` (de `PlotView` de Bose): líneas, puntos (`PlotSeries.Points`), ejes X/Y fijos, cursor, leyenda y tiempo de dibujo. |
@@ -252,15 +263,72 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
   descomposición. Gráfica `ResidualPlot` entre dos divisores en el panel derecho
   (`RowDefinitions="3*,4,1.5*,4,2*"`). Título con χ²ν y % dentro de ±2σ.
 - Ensanchamiento: deslizadores 1–10 «× Γ₀» y límite 1 en el motor (antes 0,1 en la interfaz y 0,5 en
-  el ajuste). Razón de ensanchamientos (`broadening_ratio`) en «Áreas y anchuras de los picos» (modo
-  físico) y en el editor («Razón ensanch.», clave `rens`; no en singletes). QS de −4 a 4 con signo.
+  el ajuste). Razón de ensanchamientos (`broadening_ratio`) en el editor («Razón ensanch.», clave
+  `rens`; no en singletes). En los controles físicos la sustituyen las anchuras por par de líneas
+  (ver «Áreas, A1/A3 y anchuras según la forma»). QS de −4 a 4 con signo.
 - Masa: «Forma de la muestra» (solo controles físicos) → masa (mg) y diámetro del portamuestras
   (mm); `ThicknessUm` = m/(ρ·π(D/2)²), con ρ de `list` y la fracción del elemento resonante de las
   masas atómicas de `elements.json`.
 - Validación: sin ventana (proyecto de consola) y con ventana sobre la β-hematina (doblete libre con
   razón: χ²ν 31,9 → 1,088, 95 % dentro de ±2σ; «Identificar» da «ninguno encaja», como debe, porque
-  no está en la biblioteca). Motor: 163 comprobaciones (166 con `MOSS_SPECTRA` apuntando a la
+  no está en la biblioteca). Motor: 178 comprobaciones (181 con `MOSS_SPECTRA` apuntando a la
   carpeta de los espectros reales).
+
+### Áreas, A1/A3 y anchuras según la forma (hecho, 2026-12-10)
+
+«Áreas y anchuras de los picos» (controles físicos) se adapta a la forma que dan los parámetros, sin
+elegirla: con campo en el núcleo (B efectivo > 10⁻⁹ T), **sextete**; sin campo y con QS (o QS σ),
+**doblete**; si no, **singlete**. Es el criterio del motor para contar los pares. Al calentar por
+encima de T_orden, o al poner el QS a 0, los controles cambian solos; cada forma guarda los suyos.
+
+| Forma | Controles |
+|-------|-----------|
+| Sextete | Polvo (3:2:1), A2/A3, A1/A3, Γ₁₆, Γ₂₅, Γ₃₄ |
+| Doblete | Polvo (1:1), A+/A−, Γ−, Γ+ |
+| Singlete | Γ |
+| Todas | «Fijar el área bajo la curva» y el área (mm/s) |
+
+- **Anchuras** en mm/s, de Γ₀ a 20 Γ₀ (`ParameterItem.SetRange` al elegir el isótopo; al cambiarlo
+  guardan su valor en Γ₀). Sustituyen al ensanchamiento de «Parámetros hiperfinos», que se oculta en
+  modo físico, y a la razón de ensanchamientos. Al motor: `broadening` = la de referencia (Γ₃₄, Γ− o
+  Γ) / Γ₀ y `line_widths` las demás respecto a ella (docs/protocolo.md). «Realizar ajuste» libera
+  `broadening`, así que escala todas y deja las razones. La lectura «Anchura del absorbente Γ»
+  muestra las de la forma.
+- **A1/A3** (sextete; también en polvo, porque no depende de la orientación): `line_areas` =
+  [A1/A3 / 3, 1, 1]. El motor reparte el área entre los pares sin cambiar la del sitio; la
+  saturación de una muestra gruesa se suma después.
+- **Área bajo la curva**: siempre se ve la del último espectro (también en «Información», «Área
+  ∫(1 − I/I∞) dv»). Fijada, la petición lleva `target_area` y el motor ajusta el espesor (o, con la
+  masa, la masa); el espesor, la masa y el portamuestras se desactivan y el texto dice cuál da el
+  área. Al marcarla empieza en el área actual, así que el espectro no salta. Cuesta ~6 espectros
+  (27 ms en lugar de 4,5 con Fe en modo físico): la actualización en vivo baja a ~35 espectros/s.
+- Lo que no debe fijar el área recibe el espesor ya resuelto (`MainViewModel.ResolveArea`, sin
+  `target_area`): el ajuste y «Añadir al solapamiento» (pidiéndolo al motor si el último espectro no
+  es de estos controles) y el barrido 3D, que usa el factor del último espectro y, si aún no es de
+  estos controles, espera a que llegue (`UpdateAreaInfo` vuelve a llamar a `Update3D`). En 3D, las
+  anchuras y A1/A3 son los de la forma a la temperatura de los controles: por encima de T_orden, el
+  sextete del barrido lleva las anchuras del doblete.
+- Validación sin ventana (proyecto de consola): α-Fe a 300 K sextete con sus cinco controles; Γ₁₆
+  0,25 y Γ₃₄ 0,125 dan `broadening` Γ₃₄/Γ₀ y `line_widths` [2, Γ₂₅/Γ₃₄, 1]; A1/A3 2,4 da
+  `line_areas` [0,8, 1, 1]; a 1100 K singlete (solo Γ, sin «Polvo»); con QS 0,6 doblete; con QS 0 y
+  σ 0,1, doblete; de vuelta a 300 K, sextete con sus anchuras; fijar el área empieza en la actual y
+  bloquea el espesor, y el motor da el área pedida; con SnO2 (¹¹⁹Sn, Γ₀ 0,327 mm/s) las anchuras
+  guardan su valor en Γ₀; «Restablecer» vuelve a Γ₀, A1/A3 = 3 y sin área fijada. Con ventana:
+  hematita a 300 K (A1/A3 1,5 y Γ₁₆ 0,3 cambian las líneas exteriores sin cambiar el área), a
+  1000 K doblete, área fijada en 0,2 mm/s (17,62 µm) y la vista 3D con ese espesor.
+- Motor: 15 comprobaciones nuevas (`testLinesAndArea`): `line_widths` igual a `broadening_ratio` en
+  el doblete, en el singlete y en el sextete sin las líneas 2-5; factores 1 = sin factores;
+  A1/A3 = 1,5 como combinación lineal exacta de los pares en el límite delgado (el residuo, 6·10⁻⁶,
+  es la saturación: baja 10 veces con 10 veces menos espesor); el área del sitio se conserva (en
+  ±100 mm/s, para que no cuenten las colas que quedan fuera del intervalo); `target_area` da el área
+  y el mismo espectro que el espesor × `thickness_scale`, también saturada; errores.
+- Problemas resueltos: con la mezcla M1/E2 del ⁵⁷Fe, las líneas Δm = ±2 tienen un peso pequeñísimo
+  pero no nulo y contaban como niveles; ahora las de peso < 10⁻⁶ de la mayor toman el factor de la
+  línea con peso más cercana. Con un espesor enorme el fondo e^(−μd) es 0 y el área NaN: es un error
+  («la muestra sería opaca»), no una cota. Al cambiar el intervalo de un deslizador, Avalonia recorta
+  el valor que muestra y lo escribe de vuelta: `SetRange` ignora esas escrituras y avisa después.
+- En las casillas numéricas el separador decimal es la coma (cultura española): «1.5» no se lee como
+  1,5.
 
 ### 1. Mössbauer 3D
 

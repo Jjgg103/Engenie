@@ -1,6 +1,7 @@
 #include "moss/hyperfine.hpp"
 
 #include <cmath>
+#include <algorithm>
 #include <limits>
 
 #include "moss/constants.hpp"
@@ -110,16 +111,26 @@ HyperfineSite HyperfineSite::fromJson(const Json& j) {
     if (const Json* v = j.find("isomer_shift")) s.params[HyperfineParameters::Isomer] = v->asNumber();
     s.broadening = j.number("broadening", 1.0);
     s.broadeningRatio = j.number("broadening_ratio", 1.0);
+    if (const Json* v = j.find("line_widths")) s.lineWidths = v->asNumbers();
+    if (const Json* v = j.find("line_areas")) s.lineAreas = v->asNumbers();
     s.isotropic = j.boolean("isotropic", false);
     if (const Json* f = j.find("lamb_moessbauer")) s.lambMoessbauer = f->asNumber();
     if (const Json* d = j.find("distributions"))
         for (const auto& e : d->asArray()) s.distributions.push_back(Distribution::fromJson(e));
     if (!(s.broadening > 0.0)) throw std::runtime_error("sitio: broadening debe ser positivo");
     if (!(s.broadeningRatio > 0.0)) throw std::runtime_error("sitio: broadening_ratio debe ser positivo");
+    for (double w : s.lineWidths)
+        if (!(w > 0.0)) throw std::runtime_error("sitio: los valores de line_widths deben ser positivos");
+    double areaSum = 0.0;
+    for (double a : s.lineAreas) {
+        if (!(a >= 0.0)) throw std::runtime_error("sitio: los valores de line_areas no pueden ser negativos");
+        areaSum += a;
+    }
+    if (!s.lineAreas.empty() && !(areaSum > 0.0)) throw std::runtime_error("sitio: line_areas no puede ser todo ceros");
     return s;
 }
 
-std::vector<double> HyperfineSite::widthFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines) const {
+std::vector<double> HyperfineSite::ratioFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines) const {
     std::vector<double> out(lines.size(), 1.0);
     if (broadeningRatio == 1.0 || lines.size() < 2) return out;
     // Con campo, la distancia al centro (IS): las líneas 3-4 son las de referencia y las 1-6 las de
@@ -135,6 +146,78 @@ std::vector<double> HyperfineSite::widthFactors(const HyperfineParameters& p, co
     }
     if (!(hi - lo > 1e-9)) return out;
     for (size_t i = 0; i < lines.size(); ++i) out[i] = 1.0 + (broadeningRatio - 1.0) * (e[i] - lo) / (hi - lo);
+    return out;
+}
+
+std::vector<double> HyperfineSite::widthFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines) const {
+    std::vector<double> out = ratioFactors(p, lines);
+    if (!lineWidths.empty()) {
+        const std::vector<double> w = levelFactors(p, lines, lineWidths);
+        for (size_t i = 0; i < out.size(); ++i) out[i] *= w[i];
+    }
+    return out;
+}
+
+std::vector<double> HyperfineSite::areaFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines) const {
+    if (lineAreas.empty()) return std::vector<double>(lines.size(), 1.0);
+    std::vector<double> out = levelFactors(p, lines, lineAreas);
+    // Intensidad de cada línea: la traza de su matriz de polarización
+    double before = 0.0, after = 0.0;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const double t = std::real(lines[i].weight.a + lines[i].weight.d);
+        before += t;
+        after += t * out[i];
+    }
+    // Todas las líneas con peso tienen factor 0: no se puede conservar el área
+    if (!(after > 0.0)) throw std::runtime_error("sitio: line_areas deja sin área a todas las líneas");
+    for (double& x : out) x *= before / after;
+    return out;
+}
+
+std::vector<double> HyperfineSite::levelFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines,
+                                                const std::vector<double>& values) const {
+    std::vector<double> out(lines.size(), values.front());
+    if (values.size() == 1 || lines.empty()) return out;
+    // Solo cuentan las líneas con peso: las casi prohibidas (Δm = ±2 por la mezcla M1/E2 del ⁵⁷Fe)
+    // no forman nivel y toman el factor de la línea con peso más cercana
+    std::vector<double> strength(lines.size());
+    double strongest = 0.0;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        strength[i] = std::real(lines[i].weight.a + lines[i].weight.d);
+        strongest = std::max(strongest, strength[i]);
+    }
+    std::vector<size_t> order;
+    for (size_t i = 0; i < lines.size(); ++i)
+        if (strength[i] > 1e-6 * strongest) order.push_back(i);
+    if (order.empty()) return out;
+    // Posiciones distintas (las líneas degeneradas forman un nivel), en orden de velocidad
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return lines[a].position < lines[b].position; });
+    std::vector<int> cluster(lines.size(), -1);
+    int m = 0;
+    for (size_t k = 0; k < order.size(); ++k) {
+        if (k > 0 && lines[order[k]].position - lines[order[k - 1]].position > 1e-6) ++m;
+        cluster[order[k]] = m;
+    }
+    ++m;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (cluster[i] >= 0) continue;
+        size_t near = order.front();
+        for (size_t j : order)
+            if (std::fabs(lines[j].position - lines[i].position) < std::fabs(lines[near].position - lines[i].position)) near = j;
+        cluster[i] = cluster[near];
+    }
+    // Con campo, el nivel cuenta desde fuera (el par i, m − 1 − i); sin campo, la posición
+    const bool magnetic = std::fabs(p[HyperfineParameters::MagneticField]) > 1e-9;
+    const int levels = magnetic ? (m + 1) / 2 : m;
+    if (levels < 2) return out;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const int c = cluster[i];
+        const int level = magnetic ? std::min(c, m - 1 - c) : c;
+        // Nivel → índice de los valores, interpolando si no coinciden en número
+        const double x = double(level) / double(levels - 1) * double(values.size() - 1);
+        const size_t k = std::min(size_t(x), values.size() - 2);
+        out[i] = values[k] + (x - double(k)) * (values[k + 1] - values[k]);
+    }
     return out;
 }
 

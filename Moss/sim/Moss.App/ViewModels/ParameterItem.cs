@@ -12,8 +12,8 @@ public sealed partial class ParameterItem : ObservableObject
     public ParameterItem(string key, string label, string unit, double min, double max, double value,
                          double step, string format = "0.00", string? help = null)
     {
-        Key = key; Label = label; Unit = unit; Minimum = min; Maximum = max;
-        Step = step; Format = format; Help = help;
+        Key = key; Label = label; Unit = unit; _minimum = min; _maximum = max;
+        _step = step; Format = format; Help = help;
         _value = value;
         Default = value;
     }
@@ -21,12 +21,35 @@ public sealed partial class ParameterItem : ObservableObject
     public string Key { get; }
     public string Label { get; }
     public string Unit { get; }
-    public double Minimum { get; }
-    public double Maximum { get; }
-    public double Step { get; }
     public string Format { get; }
     public string? Help { get; }
-    public double Default { get; }
+    public double Default { get; private set; }
+
+    private double _minimum, _maximum, _step;
+    public double Minimum => _minimum;
+    public double Maximum => _maximum;
+    public double Step => _step;
+
+    /// <summary>
+    /// Cambia el intervalo, el paso, el valor por defecto y el valor (los anchos en mm/s dependen de
+    /// la Γ₀ del isótopo). Avisa con <see cref="Changed"/> una sola vez, si cambia el valor.
+    /// </summary>
+    public void SetRange(double min, double max, double step, double defaultValue, double value)
+    {
+        double v = Math.Clamp(value, min, max);
+        bool changed = v != _value;
+        _value = v;
+        _minimum = min; _maximum = max; _step = step;
+        Default = defaultValue;
+        // Al recibir el intervalo, el deslizador recorta el valor que muestra y lo escribe de vuelta:
+        // esas escrituras se ignoran, y luego se avisa del valor nuevo
+        _settingRange = true;
+        foreach (var name in new[] { nameof(Minimum), nameof(Maximum), nameof(Step), nameof(MinimumBox), nameof(MaximumBox), nameof(StepBox) })
+            OnPropertyChanged(name);
+        _settingRange = false;
+        foreach (var name in new[] { nameof(Value), nameof(BoxValue), nameof(ValueText) }) OnPropertyChanged(name);
+        if (changed) Changed?.Invoke(this);
+    }
 
     public decimal MinimumBox => (decimal)Minimum;
     public decimal MaximumBox => (decimal)Maximum;
@@ -34,7 +57,20 @@ public sealed partial class ParameterItem : ObservableObject
 
     public event Action<ParameterItem>? Changed;
 
-    [ObservableProperty] private double _value;
+    private double _value;
+    private bool _settingRange;
+
+    public double Value
+    {
+        get => _value;
+        set
+        {
+            if (_settingRange || value.Equals(_value)) return;
+            _value = value;
+            OnPropertyChanged();
+            OnValueChanged(value);
+        }
+    }
     [ObservableProperty] private bool _isEnabled = true;
     [ObservableProperty] private bool _isVisible = true;
 
@@ -49,7 +85,7 @@ public sealed partial class ParameterItem : ObservableObject
 
     public string ValueText => Value.ToString(Format, CultureInfo.InvariantCulture);
 
-    partial void OnValueChanged(double value)
+    private void OnValueChanged(double value)
     {
         OnPropertyChanged(nameof(BoxValue));
         OnPropertyChanged(nameof(ValueText));

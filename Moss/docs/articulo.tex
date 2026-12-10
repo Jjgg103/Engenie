@@ -78,7 +78,7 @@ dependencias externas, que resuelve el transporte coherente de la radiación en 
 varias capas para 24 isótopos, y de una interfaz de escritorio en C\# (Avalonia) que usa el motor
 en el mismo proceso. El motor reproduce 29 espectros de referencia de Nexus~2.0 con una diferencia
 máxima de $2\cdot10^{-5}$ y los 25 análisis de espectros del programa original con menos de
-$0{,}007\sigma$ en cada parámetro; en total, 163 comprobaciones automáticas. La interfaz recalcula el
+$0{,}007\sigma$ en cada parámetro; en total, 178 comprobaciones automáticas. La interfaz recalcula el
 espectro mientras se arrastra un control (unos 56 espectros por segundo, latencia mediana de 9 a
 22\,ms, frente a 0,7\,s por espectro del original), calibra y descompone un espectro real en
 0,06--0,2\,s, lo compara con una biblioteca de huellas de materiales, permite al usuario proponer
@@ -470,7 +470,7 @@ Espectro en vivo & Solo en la ventana \emph{Interactive} & En la ventana princip
 Verificación & Calibrar, refinar y comparar con Nexus & Lo mismo, 3--10 veces más rápido, más \emph{Libertad total}, \texttt{identify} y residuos en vivo \\
 Temperatura & Un espectro por temperatura & Superficie $I(v,T)$ en 3D y curvas $f$, $B$, IS frente a $T$ \\
 Acceso programático & Subcomandos de \texttt{moss\_engine.py} & 20 órdenes JSON por CLI o API C, con \emph{binding} de C\# \\
-Pruebas & Pruebas de Python del análisis y del editor & 163 comprobaciones del motor + validación de la interfaz sin ventana \\
+Pruebas & Pruebas de Python del análisis y del editor & 178 comprobaciones del motor + validación de la interfaz sin ventana \\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -479,7 +479,7 @@ Pruebas & Pruebas de Python del análisis y del editor & 163 comprobaciones del 
 \section{Validación y rendimiento}
 \label{sec:validacion}
 
-El programa de validación del motor hace 163 comprobaciones (166 con los espectros reales del
+El programa de validación del motor hace 178 comprobaciones (181 con los espectros reales del
 laboratorio). Las más exigentes son:
 \begin{itemize}
 \item \textbf{29 espectros de Nexus~2.0}: singletes, dobletes y sextetes finos y gruesos, campos en

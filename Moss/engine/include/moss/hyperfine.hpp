@@ -71,6 +71,12 @@ public:
     // de la línea al centro, de `broadening` en las interiores a `broadening`·razón en las exteriores;
     // sin campo, de la de menor velocidad (`broadening`) a la de mayor (`broadening`·razón)
     double broadeningRatio = 1.0;
+    // Factores por nivel de líneas (vacío: todos 1). Las líneas que coinciden en posición son un
+    // nivel. Con campo, los niveles son pares contados desde fuera (sextete: 1-6, 2-5, 3-4); sin
+    // campo, las posiciones en orden de velocidad (doblete: −, +). Si hay más o menos niveles que
+    // valores, se interpolan linealmente de fuera adentro (o de menor a mayor velocidad).
+    std::vector<double> lineWidths;   // multiplica la anchura (con broadening y broadeningRatio); conserva el área de cada línea
+    std::vector<double> lineAreas;    // multiplica el área de cada línea; se renormalizan para conservar el área del sitio
     bool isotropic = false;      // polvo: orientaciones al azar en 3D (campo y EFG fijos entre sí)
     std::optional<double> lambMoessbauer;   // propio del sitio; si no, el del material
     std::vector<Distribution> distributions;
@@ -79,7 +85,16 @@ public:
     std::vector<std::pair<double, HyperfineParameters>> expand() const;
 
     /// Factor de anchura de cada línea (1 en la de referencia), según `broadeningRatio`.
+    /// Incluye `lineWidths`.
     std::vector<double> widthFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines) const;
+
+    /// Factor de área de cada línea según `lineAreas`, normalizado para que el área total del sitio no cambie.
+    std::vector<double> areaFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines) const;
+
+private:
+    std::vector<double> ratioFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines) const;
+    std::vector<double> levelFactors(const HyperfineParameters& p, const std::vector<AbsorptionLine>& lines,
+                                     const std::vector<double>& values) const;
 };
 
 /// Línea de absorción: posición (mm/s) y matriz 2×2 de polarización (base de helicidades),

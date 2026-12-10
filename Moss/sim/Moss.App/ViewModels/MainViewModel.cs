@@ -77,6 +77,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         foreach (var p in SampleParameters.Concat(HyperfineParameters))
             p.Changed += _ => ParametersChanged();
         Broadening.Changed += _ => UpdateWidthReadout();
+        // El QS decide entre doblete y singlete en los controles físicos
+        Quadrupole.Changed += _ => UpdateLineShape();
+        QsSigma.Changed += _ => UpdateLineShape();
         SampleAngle.Changed += p => Physical.SampleAngle = p.Value;
 
         Frequency = new ParameterItem("frequency", "Frecuencia", "Hz", 1, 100, 25, 1, "0",
@@ -86,6 +89,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         TransducerParameters = new[] { Frequency, Amplitude };
         foreach (var p in TransducerParameters) p.Changed += _ => ParametersChanged();
         Physical.Changed += ParametersChanged;
+        Physical.Changed += UpdateWidthReadout;
+        Physical.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(PhysicalControls.FixArea)) UpdateSampleControls(); };
+        UpdateLineShape();
 
         SourceCounts = new ParameterItem("source_counts", "Cuentas de la fuente N₀", "", 1000, 1e6, 1e5, 1000, "0",
             "Cuentas por canal fuera de resonancia: con menos cuentas, más ruido de Poisson");
@@ -108,7 +114,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Layers = new ObservableCollection<IMossLayer> { SpectrumLayer, Moss3DLayer };
         _selectedLayer = SpectrumLayer;
         foreach (var name in new[] { "Isótopo", "Anchura natural Γ₀ = ħ/τ", "Anchura del absorbente Γ", "Líneas",
-                                     "Espesor efectivo tₐ", "Fuera de resonancia e^(−μd)",
+                                     "Espesor efectivo tₐ", "Fuera de resonancia e^(−μd)", "Área ∫(1 − I/I∞) dv",
                                      "Motor (último)", "Motor (medio)", "Dibujo", "Latencia control → pantalla",
                                      "Espectros / s", "Descartados" })
             Readouts.Add(new ReadoutItem(name));
@@ -159,7 +165,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void AddToOverlap()
     {
-        string? error = Overlap.AddPhase(BuildRequest(), IsPhysical ? "Físico" : "Nexus");
+        if (ResolveArea(BuildRequest(), useEngine: true) is not { } request) return;
+        string? error = Overlap.AddPhase(request, IsPhysical ? "Físico" : "Nexus");
         StatusText = error ?? $"Añadida al solapamiento: {Overlap.Phases[^1].Name} ({Overlap.Phases.Count} fases). Véalo en la pestaña «Solapamiento».";
     }
 
@@ -208,8 +215,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ParametersChanged();
     }
 
+    private void UpdateLineShape() => Physical.SetQuadrupole(Quadrupole.Value, QsSigma.Value >= 0.001);
+
     private void UpdateSampleControls()
     {
+        // Con el área fijada, el espesor lo pone el motor
+        Thickness.IsEnabled = Mass.IsEnabled = HolderDiameter.IsEnabled = !(IsPhysical && Physical.FixArea);
         Thickness.IsVisible = !IsMassSample;
         Mass.IsVisible = HolderDiameter.IsVisible = IsMassSample;
         OnPropertyChanged(nameof(IsMassSample));
@@ -334,7 +345,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             return;
         }
         Readouts[1].Value = string.Create(Inv, $"{i.GammaMmS:0.0000} mm/s = {i.GammaNeV:0.00} neV");
-        Readouts[2].Value = string.Create(Inv, $"{Broadening.Value * i.GammaMmS:0.0000} mm/s");
+        Readouts[2].Value = !IsPhysical ? string.Create(Inv, $"{Broadening.Value * i.GammaMmS:0.0000} mm/s")
+            : Physical.Shape switch
+            {
+                PhysicalControls.LineShape.Sextet => string.Create(Inv,
+                    $"{Physical.Width16.Value:0.000} / {Physical.Width25.Value:0.000} / {Physical.Width34.Value:0.000} mm/s"),
+                PhysicalControls.LineShape.Doublet => string.Create(Inv, $"{Physical.WidthMinus.Value:0.000} / {Physical.WidthPlus.Value:0.000} mm/s"),
+                _ => string.Create(Inv, $"{Physical.WidthSinglet.Value:0.0000} mm/s"),
+            };
     }
 
     private static double Num(JsonNode? n) => n?.GetValue<double>() ?? double.NaN;
@@ -437,7 +455,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     partial void OnControlModeIndexChanged(int value)
     {
-        foreach (var p in new[] { Field, Lamb, Theta, Alpha, Beta, Gamma }) p.IsVisible = !IsPhysical;
+        // El ensanchamiento también: en modo físico van las anchuras por par de líneas
+        foreach (var p in new[] { Field, Lamb, Theta, Alpha, Beta, Gamma, Broadening }) p.IsVisible = !IsPhysical;
         OnPropertyChanged(nameof(IsPhysical));
         OnPropertyChanged(nameof(IsNexus));
         UpdateSampleControls();
@@ -581,7 +600,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             site["isotropic"] = st.Isotropic;
             if (double.IsNaN(st.Lamb)) site.Remove("lamb_moessbauer");   // el del material
             else site["lamb_moessbauer"] = st.Lamb;
-            if (Math.Abs(Physical.WidthRatio.Value - 1) > 1e-9) site["broadening_ratio"] = Physical.WidthRatio.Value;
+            // Anchuras por par: la de referencia (Γ₃₄, Γ− o Γ) es el ensanchamiento y las demás van en line_widths
+            site["broadening"] = Physical.ReferenceBroadening;
+            if (Physical.LineWidths() is { } widths) site["line_widths"] = widths;
+            if (Physical.LineAreas() is { } areas) site["line_areas"] = areas;
         }
         if (QsSigma.Value >= 0.001)
             site["distributions"] = new JsonArray(new JsonObject
@@ -619,6 +641,31 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             }),
         };
         if (SelectedIsotope != null) req["isotope"] = SelectedIsotope;
+        // Área fijada: el motor ajusta el espesor (devuelve thickness_scale)
+        if (IsPhysical && Physical.FixArea) req["target_area"] = Physical.AreaTarget.Value;
+        return req;
+    }
+
+    /// <summary>
+    /// La petición con el área fijada ya resuelta en un espesor, sin <c>target_area</c>: para el
+    /// barrido en temperatura (un mismo espesor a todas), el ajuste y el solapamiento. El factor del
+    /// espesor es el del último espectro si es de esta misma petición; si no, con
+    /// <paramref name="useEngine"/>, se pide al motor. Null si no se tiene.
+    /// </summary>
+    private JsonObject? ResolveArea(JsonObject req, bool useEngine)
+    {
+        if (!req.ContainsKey("target_area")) return req;
+        double? scale = null;
+        if (SpectrumLayer.Last is { ThicknessScale: { } s } r && JsonNode.DeepEquals(r.Request, req)) scale = s;
+        else if (useEngine && _engine != null)
+        {
+            try { scale = _engine.Request(req)["thickness_scale"]?.GetValue<double>(); }
+            catch (MossException ex) { StatusText = ex.Message; return null; }
+        }
+        if (scale is not { } k) return null;
+        req.Remove("target_area");
+        foreach (var layer in req["layers"]!.AsArray())
+            layer!["thickness"] = layer["thickness"]!.GetValue<double>() * k;
         return req;
     }
 
@@ -713,7 +760,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var sigma = counts.Select(c => measured
             ? Math.Sqrt(Math.Max(c, 1) + Math.Pow(e.InstrumentNoise * scale, 2)) : Math.Sqrt(Math.Max(c, 1))).ToArray();
 
-        var model = BuildRequest();
+        if (ResolveArea(BuildRequest(), useEngine: true) is not { } model) return;
         model.Remove("command");
         model["velocity"] = JsonSerializer.SerializeToNode(velocity);
         var site = model["layers"]![0]!["sites"]![0]!;
@@ -825,6 +872,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     // ───── Resultados ─────
     private double _engineMsAvg;
 
+    /// <summary>El área del espectro y, fijada, el espesor que la da (en la sección de áreas de los controles físicos).</summary>
+    private void UpdateAreaInfo(SpectrumResult r)
+    {
+        Physical.CurrentArea = r.Area;
+        string text = string.Create(Inv, $"Área bajo la curva {r.Area:0.000} mm/s");
+        if (r.ThicknessScale is { } k)
+            text += IsMassSample && Density is { } rho
+                ? string.Create(Inv, $"\nLa da una masa de {Mass.Value * k:0.0} mg (espesor equivalente {ThicknessUm * k:0.00} µm)")
+                : string.Create(Inv, $"\nLa da un espesor de {ThicknessUm * k:0.00} µm");
+        Physical.AreaText = text;
+        // El barrido 3D espera al espesor que da el área
+        if (r.ThicknessScale != null) Update3D();
+    }
+
     private void OnComputed(SpectrumResult r)
     {
         SpectrumLayer.Update(r);
@@ -842,10 +903,12 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         Readouts[3].Value = r.Lines.ToString(Inv);
         Readouts[4].Value = r.EffectiveThickness.ToString("0.###", Inv);
         Readouts[5].Value = r.OffResonance.ToString("0.####", Inv);
-        Readouts[6].Value = r.EngineMs.ToString("0.0", Inv) + " ms";
-        Readouts[7].Value = _engineMsAvg.ToString("0.0", Inv) + " ms";
-        Readouts[10].Value = _updateTimes.Count.ToString(Inv);
-        Readouts[11].Value = (_controller?.Skipped ?? 0).ToString(Inv);
+        Readouts[6].Value = r.Area.ToString("0.0000", Inv) + " mm/s";
+        Readouts[7].Value = r.EngineMs.ToString("0.0", Inv) + " ms";
+        Readouts[8].Value = _engineMsAvg.ToString("0.0", Inv) + " ms";
+        Readouts[11].Value = _updateTimes.Count.ToString(Inv);
+        Readouts[12].Value = (_controller?.Skipped ?? 0).ToString(Inv);
+        UpdateAreaInfo(r);
         StatusText = $"Espectro #{r.Sequence}: {r.Velocity.Length} puntos en {r.EngineMs:0.0} ms" +
                      (LiveUpdate ? " · actualización en vivo" : "");
         PlotChanged?.Invoke();
@@ -875,8 +938,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
-            Readouts[8].Value = ms.ToString("0.00", Inv) + " ms";
-            if (double.IsFinite(latency)) Readouts[9].Value = latency.ToString("0.0", Inv) + " ms";
+            Readouts[9].Value = ms.ToString("0.00", Inv) + " ms";
+            if (double.IsFinite(latency)) Readouts[10].Value = latency.ToString("0.0", Inv) + " ms";
         });
     }
 

@@ -113,6 +113,9 @@ Json Engine::commandTemperatureScan(const Json& request) const {
     const double bExt = request.number("external_field", 0.0);
     const double thetaExt = request.number("external_theta", 0.0);
     if (!(bExt >= 0)) throw std::runtime_error("temperature_scan: external_field (T) debe ser ≥ 0");
+    // El espesor es el mismo a todas las temperaturas: un área fija daría otro espesor a cada una
+    if (request.find("target_area"))
+        throw std::runtime_error("temperature_scan: no admite target_area (dé el espesor; spectrum devuelve thickness_scale)");
 
     // Isótopo: el pedido o el del primer material que tenga uno (como en "spectrum")
     std::string isoName = request.string("isotope", "");

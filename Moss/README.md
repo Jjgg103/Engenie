@@ -20,7 +20,7 @@ validarlo.
 ```bash
 cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Moss/engine/build -j
-./Moss/engine/build/moss_validation      # 163 comprobaciones, 10-25 s (166 con MOSS_SPECTRA=carpeta de los espectros reales)
+./Moss/engine/build/moss_validation      # 178 comprobaciones, 10-25 s (181 con MOSS_SPECTRA=carpeta de los espectros reales)
 ./Moss/engine/build/moss_capi_test       # la biblioteca compartida por su API C, con 8 hilos
 dotnet run --project Moss/sim/Moss.Interop.Check   # el binding de C# (compila el motor él solo)
 dotnet run --project Moss/sim/Moss.App -c Release  # la interfaz (--bench ARCHIVO: mide la actualización en vivo)
@@ -43,7 +43,9 @@ Dispersión nuclear hacia delante con polarización, para cualquier isótopo de 
   electrónica e^(−μd).
 - **Polvo** (`isotropic`): promedio exacto de F sobre las orientaciones. Las **distribuciones**
   gaussianas de cualquier parámetro son iguales a las de Nexus, y el **ensanchamiento** lorentziano
-  conserva el área.
+  conserva el área. Por par de líneas (`line_widths`, `line_areas`: sextete 1-6, 2-5, 3-4; doblete
+  −, +), anchuras y un reparto del área que conserva la del sitio (A1/A3 libre). Con `target_area`,
+  el espesor se ajusta para dar el área ∫(1 − I/I∞) dv pedida.
 - **Fuente**: convolución con una lorentziana de anchura Γ, completa por defecto, en una rejilla
   interna fina (paso ≤ Γ/6) que no depende de los canales pedidos. Para rejillas grandes se usa
   una FFT.
@@ -192,14 +194,18 @@ campo o IS).
   hiperfinos (con QS σ).
 - **Controles físicos** (port de `ControlesFisicos.java` y `FisicaMossbauer.java`): temperatura,
   campo externo y su ángulo, cristal (θ Debye, spin, temperatura de orden, campo hiperfino a 0 K,
-  ferro o antiferro, de `data/material_physics.json`), áreas de los picos (polvo, A2/A3, A+/A−) y
-  transductor (forma de onda, frecuencia y amplitud). Dan f (Debye), el Doppler de segundo orden,
+  ferro o antiferro, de `data/material_physics.json`), áreas y anchuras de los picos y
+  transductor (forma de onda, frecuencia y amplitud). Los controles de áreas y anchuras se adaptan a
+  la forma que dan los parámetros: sextete (polvo, A2/A3, A1/A3, Γ₁₆, Γ₂₅, Γ₃₄), doblete (polvo,
+  A+/A−, Γ−, Γ+) o singlete (Γ), con las anchuras en mm/s; en todas, el área bajo la curva se puede
+  fijar (el espesor se ajusta para darla). Dan f (Debye), el Doppler de segundo orden,
   el campo efectivo (Brillouin) y los ángulos del campo y del EFG. Las fórmulas coinciden con las
   del Java hasta 3·10⁻¹³, y lo que se envía al motor con `estado_fisico` del Python original.
 
-Actualización en vivo (`--bench`, 12 núcleos, deslizador arrastrado a 120 cambios/s): ~56
-espectros/s, limitados por el refresco de la pantalla; motor 6 ms (10 ms con QS σ), dibujo < 1 ms,
-latencia mediana del control a la pantalla 9–22 ms.
+Actualización en vivo (`--bench`, 12 núcleos, deslizador arrastrado a 120 cambios/s): 54–56
+espectros/s, limitados por el refresco de la pantalla; motor 6 ms (11 ms con QS σ), dibujo 1–1,7 ms,
+latencia mediana del control a la pantalla 13–21 ms (p95 18–30 ms). Tabla por caso en
+`docs/interfaz.md`.
 
 - **Verificación** (pestaña «Verificación», o `MossSim espectro.txt [--alfa-fe calibración.txt]`):
   port de la ventana «Espectro cargado» del original. Carga el espectro (una columna por canal o
@@ -221,7 +227,8 @@ latencia mediana del control a la pantalla 9–22 ms.
   (N − ajuste)/σ sigue en tiempo real al editor, a la propuesta, al refinamiento o a la
   descomposición.
 - Ensanchamiento en múltiplos de la anchura natural Γ₀ = ħ/τ (desde 1), razón de ensanchamientos
-  (líneas exteriores / interiores), QS con signo y muestra por masa (polvo o pastilla) además de
+  (líneas exteriores / interiores) en el editor, anchuras y áreas por par de líneas y área fijada en
+  los controles físicos, QS con signo y muestra por masa (polvo o pastilla) además de
   por espesor.
 
 Siguiente: lo que se decida después de la vista Mössbauer 3D (ver `docs/interfaz.md`).

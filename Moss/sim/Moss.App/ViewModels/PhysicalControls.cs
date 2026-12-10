@@ -55,14 +55,28 @@ public sealed partial class PhysicalControls : ObservableObject
             "Razón entre las áreas de las líneas 2 y 3 del sextete (3 : x : 1)");
         DoubletRatio = new ParameterItem("doublet_ratio", "A+/A− (doblete)", "", 0.6, 3, 1, 0.01, "0.00",
             "Razón entre las áreas de la línea de mayor y de menor velocidad del doblete");
-        Ratios = new[] { SextetRatio, DoubletRatio };
-        WidthRatio = new ParameterItem("broadening_ratio", "Razón de ensanchamientos", "", 0.2, 5, 1, 0.01, "0.00",
-            "Anchura de las líneas exteriores entre la de las interiores (Γ₁₆/Γ₃₄ del sextete, como en Recoil) o, sin campo, " +
-            "de la línea de mayor velocidad entre la de menor (Γ+/Γ− del doblete). Con 1 todas tienen el ensanchamiento " +
-            "de «Parámetros hiperfinos»; las demás líneas se interpolan según su distancia al centro. El área de cada línea no cambia.");
-        Widths = new[] { WidthRatio };
-        foreach (var p in Environment.Concat(Ratios).Concat(Widths)) p.Changed += OnItemChanged;
-        Refresh();
+        A13Ratio = new ParameterItem("a13_ratio", "A1/A3 (sextete)", "", 0, 6, 3, 0.01, "0.00",
+            "Razón entre las áreas de las líneas 1 y 3 del sextete en una muestra delgada: 3 en un núcleo 1/2 → 3/2 con " +
+            "cualquier orientación. Otro valor reparte el área entre los pares 1-6 y 3-4 sin cambiar la del sitio, como un " +
+            "efecto Goldanskii–Karyagin o el parámetro libre de Recoil. La saturación de una muestra gruesa se suma después.");
+        Ratios = new[] { SextetRatio, A13Ratio, DoubletRatio };
+
+        // Anchuras por par de líneas en mm/s; el intervalo se fija con la Γ₀ del isótopo (SetIsotope)
+        const string widthHelp = " Anchura del absorbente (sin la fuente), de Γ₀ = ħ/τ, el mínimo físico, a 20 Γ₀. Conserva el área de cada línea.";
+        Width16 = WidthItem("width_16", "Γ₁₆ (exteriores)", "Anchura de las líneas 1 y 6 del sextete." + widthHelp);
+        Width25 = WidthItem("width_25", "Γ₂₅ (intermedias)", "Anchura de las líneas 2 y 5 del sextete." + widthHelp);
+        Width34 = WidthItem("width_34", "Γ₃₄ (interiores)", "Anchura de las líneas 3 y 4 del sextete." + widthHelp);
+        WidthMinus = WidthItem("width_minus", "Γ− (menor velocidad)", "Anchura de la línea de menor velocidad del doblete." + widthHelp);
+        WidthPlus = WidthItem("width_plus", "Γ+ (mayor velocidad)", "Anchura de la línea de mayor velocidad del doblete." + widthHelp);
+        WidthSinglet = WidthItem("width_singlet", "Γ (singlete)", "Anchura del singlete." + widthHelp);
+        Widths = new[] { Width16, Width25, Width34, WidthMinus, WidthPlus, WidthSinglet };
+
+        AreaTarget = new ParameterItem("target_area", "Área bajo la curva", "mm/s", 0.001, 10, 0.5, 0.001, "0.000",
+            "Área de absorción ∫(1 − I/I∞) dv del espectro en el intervalo de velocidad. Fijada, el espesor de la muestra " +
+            "se ajusta para darla (la forma sigue cambiando con la saturación); el área máxima es la anchura del intervalo.");
+        AreaTarget.IsVisible = false;
+        foreach (var p in Environment.Concat(Ratios).Concat(Widths).Append(AreaTarget)) p.Changed += OnItemChanged;
+        SetIsotope("", null);
     }
 
     /// <summary>Cualquier cambio que altere el espectro.</summary>
@@ -74,9 +88,121 @@ public sealed partial class PhysicalControls : ObservableObject
     public ParameterItem[] Environment { get; }
     public ParameterItem SextetRatio { get; }
     public ParameterItem DoubletRatio { get; }
+    public ParameterItem A13Ratio { get; }
     public ParameterItem[] Ratios { get; }
-    public ParameterItem WidthRatio { get; }
+    public ParameterItem Width16 { get; }
+    public ParameterItem Width25 { get; }
+    public ParameterItem Width34 { get; }
+    public ParameterItem WidthMinus { get; }
+    public ParameterItem WidthPlus { get; }
+    public ParameterItem WidthSinglet { get; }
     public ParameterItem[] Widths { get; }
+    public ParameterItem AreaTarget { get; }
+
+    private static ParameterItem WidthItem(string key, string label, string help) =>
+        new(key, label, "mm/s", 0.097, 1.94, 0.097, 0.001, "0.0000", help);
+
+    // ───── Forma del espectro: los controles de áreas y anchuras se adaptan a ella ─────
+    public enum LineShape { Singlet, Doublet, Sextet }
+
+    private double _quadrupole;
+    private bool _quadrupoleDistributed;
+
+    /// <summary>
+    /// Sextete con campo en el núcleo; doblete sin campo y con QS (o su distribución); si no,
+    /// singlete. Es el criterio del motor para contar los pares de líneas (docs/protocolo.md).
+    /// </summary>
+    public LineShape Shape => EffectiveField > 1e-9 ? LineShape.Sextet
+        : Math.Abs(_quadrupole) > 1e-9 || _quadrupoleDistributed ? LineShape.Doublet : LineShape.Singlet;
+
+    public bool IsSextet => Shape == LineShape.Sextet;
+    public bool IsDoublet => Shape == LineShape.Doublet;
+    public bool HasOrientation => Shape != LineShape.Singlet;
+
+    public string ShapeText => Shape switch
+    {
+        LineShape.Sextet => "Sextete: hay campo en el núcleo",
+        LineShape.Doublet => "Doblete: sin campo y con desdoblamiento cuadrupolar",
+        _ => "Singlete: sin campo ni desdoblamiento cuadrupolar",
+    };
+
+    /// <summary>El QS de «Parámetros hiperfinos» decide entre doblete y singlete.</summary>
+    public void SetQuadrupole(double qs, bool distributed)
+    {
+        var before = Shape;
+        _quadrupole = qs;
+        _quadrupoleDistributed = distributed;
+        if (Shape == before) return;
+        UpdateShape();
+        UpdateTexts();   // sin Changed: el cambio del QS ya recalcula el espectro
+    }
+
+    private void UpdateShape()
+    {
+        var shape = Shape;
+        SextetRatio.IsVisible = A13Ratio.IsVisible = shape == LineShape.Sextet;
+        DoubletRatio.IsVisible = shape == LineShape.Doublet;
+        Width16.IsVisible = Width25.IsVisible = Width34.IsVisible = shape == LineShape.Sextet;
+        WidthMinus.IsVisible = WidthPlus.IsVisible = shape == LineShape.Doublet;
+        WidthSinglet.IsVisible = shape == LineShape.Singlet;
+        OnPropertyChanged(nameof(Shape));
+        OnPropertyChanged(nameof(IsSextet));
+        OnPropertyChanged(nameof(IsDoublet));
+        OnPropertyChanged(nameof(HasOrientation));
+        OnPropertyChanged(nameof(ShapeText));
+        OnPropertyChanged(nameof(PowderLabel));
+    }
+
+    // ───── Anchuras y áreas para el motor ─────
+    private double _gamma0 = 0.097;
+
+    /// <summary>Anchura de referencia de la forma (Γ₃₄, Γ− o Γ), en Γ₀: el <c>broadening</c> del sitio.</summary>
+    public double ReferenceBroadening => Shape switch
+    {
+        LineShape.Sextet => Width34.Value,
+        LineShape.Doublet => WidthMinus.Value,
+        _ => WidthSinglet.Value,
+    } / _gamma0;
+
+    /// <summary>
+    /// <c>line_widths</c> del sitio respecto a la referencia: sextete de fuera adentro, doblete de menor
+    /// a mayor velocidad. Null si todas son iguales.
+    /// </summary>
+    public System.Text.Json.Nodes.JsonArray? LineWidths()
+    {
+        double[] w = Shape switch
+        {
+            LineShape.Sextet => new[] { Width16.Value / Width34.Value, Width25.Value / Width34.Value, 1.0 },
+            LineShape.Doublet => new[] { 1.0, WidthPlus.Value / WidthMinus.Value },
+            _ => new[] { 1.0 },
+        };
+        return w.All(x => Math.Abs(x - 1) < 1e-12) ? null : new System.Text.Json.Nodes.JsonArray(w.Select(x => (System.Text.Json.Nodes.JsonNode)x).ToArray());
+    }
+
+    /// <summary><c>line_areas</c> del sitio (A1/A3 en el sextete: el par 1-6 respecto al 3-4); null con 3.</summary>
+    public System.Text.Json.Nodes.JsonArray? LineAreas() =>
+        Shape == LineShape.Sextet && Math.Abs(A13Ratio.Value - 3) > 1e-9
+            ? new System.Text.Json.Nodes.JsonArray(A13Ratio.Value / 3, 1.0, 1.0)
+            : null;
+
+    // ───── Área bajo la curva ─────
+    [ObservableProperty] private bool _fixArea;
+    [ObservableProperty] private string _areaText = "";
+
+    /// <summary>El área del último espectro (mm/s), para empezar desde ella al fijarla.</summary>
+    public double CurrentArea { get; set; } = double.NaN;
+
+    partial void OnFixAreaChanged(bool value)
+    {
+        AreaTarget.IsVisible = value;
+        if (value && CurrentArea > 0)
+        {
+            _loading = true;   // sin recalcular dos veces: Refresh avisa
+            AreaTarget.Value = Math.Clamp(Math.Round(CurrentArea, 3), AreaTarget.Minimum, AreaTarget.Maximum);
+            _loading = false;
+        }
+        Refresh();
+    }
 
     // ───── Cristal (se rellena al elegir el material y se puede editar) ─────
     public string[] SpinOptions { get; } = { "0", "1/2", "1", "3/2", "2", "5/2", "3", "7/2" };
@@ -112,6 +238,7 @@ public sealed partial class PhysicalControls : ObservableObject
 
     public bool PowderEnabled => !IsOriented;
     public bool RatiosEnabled => !IsIsotropic;
+    public string PowderLabel => IsDoublet ? "Polvo (orientaciones al azar: 1:1)" : "Polvo (orientaciones al azar: 3:2:1)";
     public string PowderTip => IsOriented ? "El campo externo orienta la muestra" : "Orientaciones al azar: sextete 3 : 2 : 1";
 
     private IsotopeData? _isotope;
@@ -122,6 +249,13 @@ public sealed partial class PhysicalControls : ObservableObject
     {
         _isotopeName = name;
         _isotope = data;
+        // Las anchuras guardan su valor en Γ₀ al cambiar de isótopo (si no hay Γ₀, la del ⁵⁷Fe)
+        double gamma = data is { GammaMmS: > 0 } ? data.GammaMmS : 0.097;
+        double step = Math.Pow(10, Math.Floor(Math.Log10(gamma / 20)));
+        _loading = true;
+        foreach (var w in Widths) w.SetRange(gamma, 20 * gamma, step, gamma, w.Value / _gamma0 * gamma);
+        _gamma0 = gamma;
+        _loading = false;
         Refresh();
     }
 
@@ -150,6 +284,7 @@ public sealed partial class PhysicalControls : ObservableObject
         _loading = true;
         foreach (var p in Environment.Concat(Ratios).Concat(Widths)) p.Reset();
         _powderChosen = true;
+        FixArea = false;
         _loading = false;
         Refresh();
     }
@@ -252,8 +387,10 @@ public sealed partial class PhysicalControls : ObservableObject
             double r = Math.Round(MossbauerPhysics.SextetRatio(FieldAngle.Value), 2);
             if (Math.Abs(SextetRatio.Value - r) > 0.005) SextetRatio.Value = r;
         }
-        foreach (var p in Ratios) p.IsEnabled = RatiosEnabled;
+        // A1/A3 no depende de la orientación: también en polvo
+        SextetRatio.IsEnabled = DoubletRatio.IsEnabled = RatiosEnabled;
         _updating = false;
+        UpdateShape();
 
         OnPropertyChanged(nameof(PowderChecked));
         OnPropertyChanged(nameof(PowderEnabled));
@@ -285,10 +422,14 @@ public sealed partial class PhysicalControls : ObservableObject
                          $"{MossbauerPhysics.SextetRatio(s.Theta).ToString("0.00", Inv)} (θ {s.Theta.ToString("0.0", Inv)}° · " +
                          $"β {s.Beta.ToString("0.0", Inv)}° con el haz)";
         }
+        if (Shape == LineShape.Singlet) areas = "Un singlete no depende de la orientación";
+        else if (Shape == LineShape.Doublet && s.Isotropic) areas = "Polvo: doblete 1 : 1";
+        else if (Shape == LineShape.Sextet && s.Isotropic) areas = "Polvo: sextete 3 : 2 : 1";
+        if (Shape == LineShape.Sextet && Math.Abs(A13Ratio.Value - 3) > 1e-9)
+            areas += $"\nA1/A3 = {A13Ratio.Value.ToString("0.00", Inv)}: sextete " +
+                     $"{A13Ratio.Value.ToString("0.00", Inv)} : {SextetRatio.Value.ToString("0.00", Inv)} : 1 (delgado)";
         if (_isotope is { IsDipolar: false })
-            areas += $"\n{_isotopeName} no es 1/2 → 3/2: las razones son orientativas";
-        if (Math.Abs(WidthRatio.Value - 1) > 1e-9)
-            areas += $"\nAnchuras: exteriores (o Γ+) = {WidthRatio.Value.ToString("0.00", Inv)} × interiores (o Γ−)";
+            areas += $"\n{_isotopeName} no es 1/2 → 3/2: las razones son orientativas y las anchuras van por pares de fuera adentro";
         AreasText = areas;
     }
 

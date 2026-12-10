@@ -217,7 +217,36 @@ Factor de cada línea: $w_k = 1 + (r-1)\,(e_k - e_\text{min})/(e_\text{max}-e_\t
 conserva su área. El código está en \clase{HyperfineParameters::widthFactors}
 (\archivo{engine/src/hyperfine.cpp}) y se aplica en \clase{Transmission::prepare}. Rango en la
 interfaz y en el ajuste: 0,2--5. La validación comprueba que con $r=7$ las líneas 1 y 6 miden
-$7\Gz$, las 3 y 4 no cambian y el área total se conserva.
+$7\Gz$, las 3 y 4 no cambian y el área total se conserva. En los controles físicos la sustituyen las
+anchuras por par de líneas (sección~\ref{sec:pares}); el editor la conserva.
+
+\subsection{Anchuras y áreas por par de líneas; área fijada}
+\label{sec:pares}
+
+Un sitio puede llevar un factor de anchura y otro de área por \textbf{nivel} de líneas
+(\clave{line\_widths}, \clave{line\_areas}). Un nivel son las líneas que caen en la misma posición;
+las de peso despreciable (menos de $10^{-6}$ de la mayor, como las $\Delta m=\pm2$ que deja la mezcla
+M1/E2 del \iso{57}{Fe}) no cuentan y toman el factor de la línea con peso más cercana.
+\begin{itemize}
+  \item \textbf{Con campo}, los niveles son pares contados desde fuera: en el sextete
+    $[\Gamma_{16}, \Gamma_{25}, \Gamma_{34}]$. \textbf{Sin campo}, las posiciones en orden de
+    velocidad: en el doblete $[\Gamma_-, \Gamma_+]$. Con más o menos niveles que valores se
+    interpola de fuera adentro: con $\theta=0$ no existen las líneas 2 y 5, y los pares 1-6 y 3-4
+    toman el primer y el último valor.
+  \item Las anchuras multiplican \clave{broadening} (y la razón) y conservan el área de cada línea.
+  \item Las áreas se renormalizan para que el área del sitio no cambie: solo la reparten. En un
+    núcleo $1/2\to3/2$, $A_1/A_3$ vale 3 en una muestra delgada con cualquier orientación;
+    \clave{line\_areas} $=[R/3, 1, 1]$ la lleva a $R$ (como un efecto Goldanskii--Karyagin o el
+    parámetro libre de Recoil). La saturación de una muestra gruesa se suma después.
+\end{itemize}
+El \textbf{área bajo la curva} es $A = \int (1 - I/I_\infty)\,dv$ en el intervalo de velocidad, con
+$I_\infty = \ee^{-\mu d}$; \texttt{spectrum} la devuelve siempre (\clave{area}). Con
+\clave{target\_area}, el espesor de todas las capas se multiplica por el factor que da esa área
+(\clave{thickness\_scale} en la respuesta). $A$ crece con el espesor, de forma lineal en una muestra
+delgada y más despacio con la saturación, y como mucho vale la anchura del intervalo; el motor lo
+resuelve con una secante en escala logarítmica, acotada, en unos 6 espectros. El código está en
+\clase{HyperfineSite::levelFactors} (\archivo{hyperfine.cpp}) y en \clase{Engine::commandSpectrum}
+(\archivo{engine.cpp}).
 
 \subsection{El signo del desdoblamiento cuadrupolar}
 
@@ -368,13 +397,28 @@ Spin $S$, T orden, B hf a 0\,K & & & Imanación de campo medio: $B_\text{hf}(T) 
   m(T/T_c)$, con $m$ la solución de Brillouin. \tabularnewline
 Orden magnético & lista & & Ferro/ferri o antiferro; por encima de la temperatura de orden, el campo
   interno es 0. \tabularnewline
-Polvo & casilla & & Orientaciones al azar: áreas 3:2:1 (sextete) y 1:1 (doblete). \tabularnewline
+Forma & --- & & Los controles de áreas y anchuras se adaptan a la forma: sextete si hay campo
+  en el núcleo, doblete sin campo y con QS (o QS $\sigma$), singlete si no. No se elige: cambia sola
+  al calentar por encima de la temperatura de orden o al poner el QS a 0. \tabularnewline
+Fijar el área & casilla & \clave{target\_area} & El espesor (o la masa) se ajusta para que el área
+  bajo la curva sea la pedida; al marcarla empieza en la actual. \tabularnewline
+Área bajo la curva & mm/s, 0,001--10 & & $\int(1-I/I_\infty)\,dv$ (sección~\ref{sec:pares}). Sin
+  fijar, se muestra la del espectro. \tabularnewline
+Polvo & casilla & & Orientaciones al azar: áreas 3:2:1 (sextete) y 1:1 (doblete). No en el
+  singlete. \tabularnewline
 A2/A3 (sextete) & 0--4 & & Razón de áreas 3:$x$:1. $x = 4\sin^2\theta/(1+\cos^2\theta)$: 0 con el
   campo a lo largo del haz, 2 en polvo, 4 perpendicular. \tabularnewline
+A1/A3 (sextete) & 0--6 & \clave{line\_areas} & Razón de áreas de las líneas 1 y 3 en una muestra
+  delgada (3 en un núcleo $1/2\to3/2$). También en polvo. \tabularnewline
 A+/A$-$ (doblete) & 0,6--3 & & Área de la línea $\pm3/2$ entre la de la $\pm1/2$:
   $3(1+\cos^2\beta)/(5-3\cos^2\beta)$. \tabularnewline
-Razón de ensanchamientos & \clave{broadening\_ratio} & 0,2--5 & Anchura de las líneas exteriores
-  entre la de las interiores (sección~\ref{sec:razon}). \tabularnewline
+$\Gamma_{16}$, $\Gamma_{25}$, $\Gamma_{34}$ (sextete) & mm/s, $\Gz$--$20\Gz$ & \clave{line\_widths} &
+  Anchura de cada par de líneas del absorbente. \clave{broadening} $=\Gamma_{34}/\Gz$ y las otras dos
+  respecto a $\Gamma_{34}$. Sustituyen al ensanchamiento de los hiperfinos (oculto en modo físico) y
+  a la razón de ensanchamientos. Al cambiar de isótopo guardan su valor en $\Gz$. \tabularnewline
+$\Gamma_-$, $\Gamma_+$ (doblete) & mm/s, $\Gz$--$20\Gz$ & \clave{line\_widths} & Anchura de la línea
+  de menor y de mayor velocidad; \clave{broadening} $=\Gamma_-/\Gz$. \tabularnewline
+$\Gamma$ (singlete) & mm/s, $\Gz$--$20\Gz$ & \clave{broadening} & Anchura del singlete. \tabularnewline
 \end{parametros}
 
 Las fórmulas de Debye son
@@ -621,7 +665,7 @@ Archivo & Qué hace \\
 \archivo{engine.cpp} & Reparto de órdenes; \texttt{spectrum}. \\
 \archivo{engine\_thermal.cpp} & \texttt{temperature\_scan} (Mössbauer 3D): física térmica de cada
   sitio y un \texttt{spectrum} por temperatura, en paralelo. \\
-\archivo{tests/validation.cpp} & 163 comprobaciones (166 con los espectros reales). \\
+\archivo{tests/validation.cpp} & 178 comprobaciones (181 con los espectros reales). \\
 \bottomrule
 \end{longtable}
 
@@ -634,8 +678,8 @@ Archivo & Qué hace \\
 \endhead
 \archivo{MainViewModel.cs} & Simulación: muestra (espesor o masa), velocidad, hiperfinos, lecturas
   ($\Gz$, anchura del absorbente\ldots), petición \texttt{spectrum}, efectos y ajuste. \\
-\archivo{PhysicalControls.cs} & Controles físicos, áreas y anchuras (A2/A3, A+/A$-$, razón de
-  ensanchamientos), datos del isótopo (\clase{IsotopeData.GammaMmS}). \\
+\archivo{PhysicalControls.cs} & Controles físicos, áreas y anchuras según la forma (A2/A3, A1/A3,
+  A+/A$-$, anchuras por par en mm/s, área fijada), datos del isótopo (\clase{IsotopeData.GammaMmS}). \\
 \archivo{MossbauerPhysics.cs} & Debye, Brillouin y razones de áreas. \\
 \archivo{MainViewModel.Scan3D.cs} & Mössbauer 3D: petición \texttt{temperature\_scan}
   (\clase{BuildScanRequest}), controles del barrido y curva frente a $T$. \\
@@ -718,9 +762,9 @@ Medida simulada & \archivo{ExperimentalEffects.cs} \\
 \begin{verbatim}
 cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
 cmake --build Moss/engine/build -j
-Moss/engine/build/moss_validation          # 163 comprobaciones, 10-25 s
+Moss/engine/build/moss_validation          # 178 comprobaciones, 10-25 s
 MOSS_SPECTRA="$HOME/Documentos/Mössbauer/Espectros Mössbauer Hemozoina" \
-  Moss/engine/build/moss_validation        # 166, con los espectros reales
+  Moss/engine/build/moss_validation        # 181, con los espectros reales
 cd Moss/sim && dotnet build Moss.App -c Release
 dotnet Moss.App/bin/Release/net8.0/MossSim.dll espectro.txt --alfa-fe calibración.txt
 \end{verbatim}
@@ -728,7 +772,11 @@ dotnet Moss.App/bin/Release/net8.0/MossSim.dll espectro.txt --alfa-fe calibraci�
 
 \subsection{Qué se comprobó en esta versión}
 \begin{itemize}
-  \item \textbf{Motor}: las 163 (166) comprobaciones. Nuevas: conservación del área con la razón de
+  \item \textbf{Motor}: las 178 (181) comprobaciones. Anchuras y áreas por par y área fijada (15):
+    \clave{line\_widths} igual a la razón en el doblete, el singlete y el sextete sin las líneas 2-5;
+    $A_1/A_3 = 1{,}5$ como combinación lineal exacta de los pares en el límite delgado; el área del
+    sitio se conserva; \clave{target\_area} da el área y el mismo espectro que el espesor por
+    \clave{thickness\_scale}; errores. Antes: conservación del área con la razón de
     ensanchamientos (en $\pm200$\,mm/s, para incluir las alas lorentzianas), anchura $7\Gz$ de las
     líneas 1 y 6 con $r=7$, doblete con $r=1{,}5$, \texttt{identify} reconoce $\alpha$-Fe + hematita y
     rechaza un doblete imposible. Barrido en temperatura (16): cada temperatura es el

@@ -5,8 +5,10 @@
 #include "moss/transmission.hpp"
 #include "moss/velocity.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <iterator>
 #include <stdexcept>
@@ -146,6 +148,71 @@ Json Engine::commandSpectrum(const Json& request) const {
     const TransmissionCalculator calc(iso, elements_, source);
     const VelocityScan scan = VelocityScan::fromJson(req["velocity"]);
 
+    // Área de absorción del espectro que se devuelve: ∫(1 − I/fondo) dv (mm/s), con el fondo
+    // e^(−Σ espesor electrónico), como en temperature_scan
+    auto areaOf = [&](const std::vector<PreparedLayer>& layers, const std::vector<double>& v, const std::vector<double>& I) {
+        double electronic = 0.0;
+        for (const auto& l : layers) electronic += l.electronicThickness;
+        const double baseline = std::exp(-electronic);
+        double a = 0.0;
+        for (size_t k = 1; k < I.size(); ++k)
+            a += 0.5 * ((1.0 - I[k] / baseline) + (1.0 - I[k - 1] / baseline)) * std::fabs(v[k] - v[k - 1]);
+        return a;
+    };
+    auto prepareAll = [&](double scale) {
+        std::vector<PreparedLayer> out;
+        for (auto l : sample.layers) {
+            l.thicknessNm *= scale;
+            out.push_back(calc.prepare(l));
+        }
+        return out;
+    };
+    auto areaAt = [&](double scale) {
+        const std::vector<PreparedLayer> layers = prepareAll(scale);
+        std::vector<double> cv, ci, fv, fi;
+        scan.perChannel(calc.spectrum(layers, scan.samples()), cv, ci);
+        scan.folded(cv, ci, fv, fi);
+        return areaOf(layers, fv, fi);
+    };
+
+    // "target_area": el mismo factor en el espesor de todas las capas para que el área sea la pedida.
+    // El área crece con el espesor (lineal en una muestra delgada, más despacio con la saturación):
+    // secante en log(área) frente a log(factor), con la solución siempre entre dos cotas.
+    double thicknessScale = 1.0;
+    const Json* targetJson = req.find("target_area");
+    if (targetJson) {
+        const double target = targetJson->asNumber();
+        if (!(target > 0.0)) throw std::runtime_error("spectrum: target_area debe ser positiva");
+        double s = 1.0, a = areaAt(s);
+        if (!(a > 0.0)) throw std::runtime_error("spectrum: target_area sin absorción resonante (espesor 0 o sin sitios)");
+        double lo = 0.0, hi = std::numeric_limits<double>::infinity();   // factores con área < y > la pedida
+        double sPrev = 0.0, aPrev = 0.0;
+        bool done = false;
+        for (int it = 0; it < 100 && !done; ++it) {
+            if (std::fabs(a - target) <= 1e-9 * target) { done = true; break; }
+            (a < target ? lo : hi) = s;
+            // Pendiente en escala logarítmica: 1 la primera vez (muestra delgada), luego la secante
+            double slope = 1.0;
+            if (sPrev > 0.0 && aPrev > 0.0 && s != sPrev) slope = std::log(a / aPrev) / std::log(s / sPrev);
+            slope = std::clamp(slope, 0.05, 1.0);
+            double next = s * std::exp(std::log(target / a) / slope);
+            // Dentro de las cotas; si se sale, el punto medio (geométrico)
+            if (!(next > lo && next < hi)) next = std::isfinite(hi) ? (lo > 0.0 ? std::sqrt(lo * hi) : 0.5 * hi) : 4.0 * s;
+            if (next > 1e9) throw std::runtime_error("spectrum: target_area no se alcanza en este intervalo de velocidad");
+            sPrev = s; aPrev = a;
+            s = next;
+            a = areaAt(s);
+            // Tan gruesa que no pasa nada (ni fuera de resonancia): el área ya no se puede medir
+            if (!std::isfinite(a))
+                throw std::runtime_error("spectrum: target_area no se alcanza (la muestra sería opaca)");
+            if (std::fabs(a - target) <= 1e-9 * target) { done = true; break; }
+            if (std::isfinite(hi) && hi - lo <= 1e-12 * hi) break;
+        }
+        if (!done) throw std::runtime_error("spectrum: target_area no se alcanza en este intervalo de velocidad");
+        thicknessScale = s;
+        for (auto& l : sample.layers) l.thicknessNm *= s;
+    }
+
     std::vector<PreparedLayer> prepared;
     for (const auto& l : sample.layers) prepared.push_back(calc.prepare(l));
 
@@ -169,6 +236,8 @@ Json Engine::commandSpectrum(const Json& request) const {
     Json out = Json::object();
     out["isotope"] = isoName;
     evaluate(prepared, out);
+    out["area"] = areaOf(prepared, out["velocity"].asNumbers(), out["intensity"].asNumbers());
+    if (targetJson) out["thickness_scale"] = thicknessScale;
 
     Json info = Json::array();
     for (const auto& p : prepared) {

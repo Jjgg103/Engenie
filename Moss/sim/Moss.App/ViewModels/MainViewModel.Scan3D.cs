@@ -82,7 +82,8 @@ public sealed partial class MainViewModel
     public JsonObject? BuildScanRequest()
     {
         if (!IsPhysical) return null;
-        var req = BuildRequest();
+        // Con el área fijada, el espesor del último espectro (si aún no es de estos controles, null)
+        if (ResolveArea(BuildRequest(), useEngine: false) is not { } req) return null;
         var site = req["layers"]![0]!["sites"]![0]!.AsObject();
         var (iso, theta, beta) = Physical.UnorientedTexture();
         site["isomer"] = Isomer.Value;
@@ -116,6 +117,8 @@ public sealed partial class MainViewModel
         }
         else if (BuildScanRequest() is not { } req)
         {
+            // Con el área fijada, espera al espectro que da su espesor (UpdateAreaInfo vuelve aquí)
+            if (IsPhysical) return;
             Moss3DLayer.Message = "La vista 3D sigue a la temperatura: use los controles físicos (Modo de control → " +
                                   "«Controles físicos»), que dan el cristal (Debye, orden magnético) y el campo externo.";
             _lastScanRequest = null;
