@@ -842,7 +842,13 @@ void testTemperatureScan(const Engine& engine) {
     // 5. En paralelo = en un hilo
     const Json one = scan(R"("temperature":{"min":10,"max":1000,"steps":9},"threads":1,)", R"("Fe3O4")", R"({"isomer":0.5,"isotropic":true})");
     const Json many = scan(R"("temperature":{"min":10,"max":1000,"steps":9},)", R"("Fe3O4")", R"({"isomer":0.5,"isotropic":true})");
-    check(one["ok"].asBool() && one["result"]["intensity"].dump() == many["result"]["intensity"].dump(), "T: en paralelo, idéntico a un hilo");
+    // En Linux es idéntico bit a bit; en Windows (mingw) puede cambiar el último bit (2·10⁻¹⁶) según el hilo
+    double parallelDiff = one["ok"].asBool() && many["ok"].asBool() ? 0.0 : 1e9;
+    for (size_t i = 0; parallelDiff < 1e9 && i < one["result"]["intensity"].size(); ++i) {
+        const auto a = one["result"]["intensity"][i].asNumbers(), b = many["result"]["intensity"][i].asNumbers();
+        for (size_t k = 0; k < a.size(); ++k) parallelDiff = std::max(parallelDiff, std::fabs(a[k] - b[k]));
+    }
+    checkAbs("T: en paralelo = en un hilo", parallelDiff, 0, 1e-15);
 
     // 6. Errores
     auto fails = [&](const std::string& extra, const std::string& site, const std::string& text, const std::string& name) {

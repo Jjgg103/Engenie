@@ -1,5 +1,7 @@
 # Compilación de los motores C++ (CMake / CLion)
 **/engine/build/
+**/engine/build-win/
+**/dist/
 **/engine/cmake-build-*/
 .idea/
 **/.idea/

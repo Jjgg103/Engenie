@@ -163,6 +163,25 @@ Los espectros reales de prueba están en `~/Documentos/Mössbauer/Espectros Mös
 - Desplazar el panel izquierdo: `xdotool mousemove --window <id> 178 500 click 5` (4 hacia arriba).
   Los combos se eligen con `click 1` y después `xdotool key Down` y `Return`.
 
+## Windows
+
+- Motor con MinGW-w64 (`engine/cmake/mingw-w64.cmake`, enlazado estático: solo depende de KERNEL32 y
+  msvcrt) y `dotnet publish -r win-x64 --self-contained` con `-p:SkipNativeBuild=true
+  -p:EngineBuildDir=<carpeta con mossengine.dll>` (MinGW la llama `libmossengine.dll`; .NET busca
+  `mossengine.dll`). Pasos en el README. Los paquetes de Windows (runtime, Avalonia.Win32, ANGLE,
+  SkiaSharp) ya están en la caché de NuGet.
+- Con wine: `moss_validation.exe` 181/181, `moss_capi_test.exe` y `Moss.Interop.Check` publicado para
+  win-x64 pasan. La ventana se cierra al crear la vista OpenGL (`Moss3DGlView`), porque ANGLE pide
+  una textura D3D11 compartida y wine no implementa `GetSharedHandle`; las excepciones de WinUI y
+  DirectComposition que salen antes las captura Avalonia. Para probarla con wine: un proyecto de
+  consola para win-x64 que referencie `Moss.App`, llame por reflexión a `Program.BuildAvaloniaApp()`
+  y añada `.With(new Win32PlatformOptions { RenderingMode = new[] { Win32RenderingMode.Wgl,
+  Win32RenderingMode.Software } })` antes de `StartWithClassicDesktopLifetime` (con
+  `AppDomain.FirstChanceException` a un archivo se ven las excepciones). Así, el 2026-12-10:
+  espectro, OpenGL 4.6 y `--bench` 54–56 espectros/s, motor 8–14 ms, sin excepciones.
+- La prueba «T: en paralelo = en un hilo» admitía solo igualdad bit a bit; con MinGW el barrido con
+  todos los hilos cambió el último bit (2·10⁻¹⁶) en una temperatura, y ahora admite 10⁻¹⁵.
+
 ## Problemas ya resueltos
 
 - **Invalidar durante el dibujo**: cambiar una propiedad enlazada desde `Render` (por ejemplo, el

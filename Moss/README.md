@@ -29,6 +29,25 @@ echo '{"command":"spectrum","velocity":{"min":-10,"max":10,"channels":512},
   | ./Moss/engine/build/moss_cli
 ```
 
+## Windows
+
+Se compila desde Linux con MinGW-w64 (`g++-mingw-w64-x86-64`) y el SDK de .NET; el resultado es una
+carpeta con `MossSim.exe` que no necesita instalar nada:
+
+```bash
+cmake -S Moss/engine -B Moss/engine/build-win -DCMAKE_TOOLCHAIN_FILE=$PWD/Moss/engine/cmake/mingw-w64.cmake
+cmake --build Moss/engine/build-win -j
+mkdir -p Moss/dist/native-win && cp Moss/engine/build-win/libmossengine.dll Moss/dist/native-win/mossengine.dll
+dotnet publish Moss/sim/Moss.App -c Release -r win-x64 --self-contained true \
+  -p:SkipNativeBuild=true -p:EngineBuildDir=$PWD/Moss/dist/native-win -o Moss/dist/MossSim-win-x64
+WINEDEBUG=-all wine Moss/engine/build-win/moss_validation.exe   # las pruebas del motor de Windows
+```
+
+`MossSim.exe` necesita a su lado `mossengine.dll` y `data/`. Con wine el motor pasa toda la
+validación, pero la ventana se cierra al crear la vista OpenGL: ANGLE pide a Direct3D 11 una textura
+compartida que wine no implementa (`GetSharedHandle failed`). En Windows es el camino normal de
+Avalonia. Para probarla con wine hay que arrancarla con OpenGL por WGL (ver `docs/interfaz.md`).
+
 ## Física
 
 Dispersión nuclear hacia delante con polarización, para cualquier isótopo de la biblioteca:
