@@ -37,3 +37,7 @@ Motores de simulación física en C++ (CLion) con interfaces en C# / Avalonia (R
 |---------|----------|
 | `Bose/` | Simulador de condensación de Bose–Einstein (motor `engine/` + simulador `sim/`). Ver `Bose/README.md`. |
 | `Moss/` | Espectroscopía Mössbauer: motor C++ independiente de Python y de Nexus (`engine/`) e interfaz en C# que sustituye a Interactive_Moss (`sim/Moss.App`, en curso). Ver `Moss/README.md` y `Moss/docs/interfaz.md`. |
+
+## Licencia
+
+[MIT](LICENSE) © 2026 Juan José García Gil. Los componentes y datos de terceros conservan su propia licencia: ver [`AVISOS_TERCEROS.md`](AVISOS_TERCEROS.md).
