@@ -69,9 +69,16 @@ if(MOSS_BUILD_TESTS)
     target_compile_definitions(moss_validation PRIVATE MOSS_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
     add_test(NAME validation COMMAND moss_validation)
     # La biblioteca compartida como la verá C#: solo la API C, con los datos buscados junto a la
-    # biblioteca (engine/build/../../data)
+    # biblioteca. Se copia Moss/data junto a la biblioteca para que la prueba pase en cualquier
+    # carpeta de compilación, no solo en engine/build (donde también vale engine/build/../../data).
+    add_custom_target(moss_test_data ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/../data
+                $<TARGET_FILE_DIR:mossengine>/data
+        COMMENT "Copiando Moss/data junto a la biblioteca para las pruebas")
+    add_dependencies(moss_test_data mossengine)
     add_executable(moss_capi_test tests/capi_test.cpp)
     target_link_libraries(moss_capi_test PRIVATE mossengine Threads::Threads)
+    add_dependencies(moss_capi_test moss_test_data)
     add_test(NAME capi COMMAND moss_capi_test)
 endif()
 
