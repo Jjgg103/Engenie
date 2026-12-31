@@ -1,0 +1,34 @@
+# Compila los dos motores C++17 y corre sus validaciones: Bose (158
+# comprobaciones) y Moss (178, y la prueba de la API C), en cada push y en cada
+# pull request. Las interfaces en C# no se compilan aquí.
+name: Validaciones
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  bose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar Bose
+        run: |
+          cmake -S Bose/engine -B Bose/engine/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build Bose/engine/build -j
+      - name: Validación de Bose
+        run: ./Bose/engine/build/bec_validation
+
+  moss:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar Moss
+        # build/ dentro de engine/: la biblioteca busca Moss/data dos carpetas más arriba
+        run: |
+          cmake -S Moss/engine -B Moss/engine/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build Moss/engine/build -j
+      - name: Validación de Moss y prueba de la API C (ctest)
+        working-directory: Moss/engine/build
+        run: ctest --output-on-failure
